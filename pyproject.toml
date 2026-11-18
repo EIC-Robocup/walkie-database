@@ -22,6 +22,104 @@ where = ["src"]
 [tool.setuptools.package-data]
 walkie_database = ["migrations/*.sql"]
 
+# The package's import rules. tests/test_import_contracts.py checks them in-process.
+# walkie_map_id is not a root package: grimp builds graphs of packages only, and it is
+# a single-file module. tests/test_map_id.py checks that it imports only the standard
+# library, which also keeps walkie_database out of it.
+[tool.importlinter]
+root_package = "walkie_database"
+# Lets a contract name rclpy, sqlite3 and the other external packages.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "ros-stays-in-the-adapters"
+name = "Only the node and the ROS adapters touch ROS"
+type = "forbidden"
+# Every module but node, ingress, object_intake, localize, results and object_markers.
+# The package init counts on its own, not as the package, and a subpackage named here
+# would cover only its own __init__. tests/test_import_contracts.py fails when any
+# module of walkie_database, at any depth, is missing here.
+as_packages = false
+source_modules = [
+    "walkie_database",
+    "walkie_database.db",
+    "walkie_database.events",
+    "walkie_database.geometry",
+    "walkie_database.map_config",
+    "walkie_database.migrate",
+    "walkie_database.object_context",
+    "walkie_database.object_memory",
+    "walkie_database.object_memory_store",
+    "walkie_database.objects",
+    "walkie_database.people",
+    "walkie_database.queries",
+    "walkie_database.restore",
+    "walkie_database.scene_furniture",
+    "walkie_database.seed",
+    "walkie_database.seed_sim",
+    "walkie_database.seed_store",
+    "walkie_database.store_lock",
+]
+# The ROS packages the package imports. tests/test_import_contracts.py fails when the
+# package imports one that is missing here.
+forbidden_modules = [
+    "builtin_interfaces",
+    "geometry_msgs",
+    "rcl_interfaces",
+    "rclpy",
+    "rosgraph_msgs",
+    "sensor_msgs",
+    "std_msgs",
+    "tf2_py",
+    "tf2_ros",
+    "vision_msgs",
+    "visualization_msgs",
+    "walkie_database_msgs",
+    "walkie_vision_msgs",
+]
+
+[[tool.importlinter.contracts]]
+id = "topic-side-runs-no-sql"
+name = "The code that handles topics runs no SQL"
+type = "forbidden"
+source_modules = [
+    "walkie_database.ingress",
+    "walkie_database.object_intake",
+    "walkie_database.localize",
+    "walkie_database.object_markers",
+    "walkie_database.object_memory",
+]
+forbidden_modules = [
+    "sqlite3",
+    "sqlite_vec",
+    "walkie_database.db",
+    "walkie_database.migrate",
+    "walkie_database.store_lock",
+    "walkie_database.people",
+    "walkie_database.objects",
+    "walkie_database.object_context",
+    "walkie_database.events",
+    "walkie_database.queries",
+    "walkie_database.object_memory_store",
+    "walkie_database.seed",
+    "walkie_database.seed_store",
+    "walkie_database.seed_sim",
+    "walkie_database.restore",
+    "walkie_database.map_config",
+]
+# ingress raises object_context's Rejected, so ingress, and object_intake and localize
+# through it, reach object_context -> objects and people -> db -> sqlite3 and
+# sqlite_vec. Only the exception class is used. The entry goes when Rejected moves out
+# of object_context, and import-linter fails while it matches no import.
+ignore_imports = ["walkie_database.ingress -> walkie_database.object_context"]
+
+[[tool.importlinter.contracts]]
+id = "no-models"
+name = "The database loads no model"
+type = "forbidden"
+source_modules = ["walkie_database"]
+forbidden_modules = ["torch", "torchvision", "transformers", "open_clip", "ultralytics"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # ROS 2 ships pytest plugins (launch_testing, etc.) that are not needed here.

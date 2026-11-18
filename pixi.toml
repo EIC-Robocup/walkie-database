@@ -62,6 +62,9 @@ make = "*"
 
 [pypi-dependencies]
 walkie-database = { path = ".", editable = true }
+# Checks the package's import rules, [tool.importlinter] in pyproject.toml, from
+# tests/test_import_contracts.py.
+import-linter = "==2.16"
 
 # Every `pixi run` and `pixi shell` uses Zenoh, as walkie-ros and the robot do,
 # even when the calling shell exports another middleware (ADR-0014). Nodes then

@@ -1475,6 +1475,7 @@ accuracy and query latency under load. No fake test stands in for these.
 | The clone of that commit          | `ros2_ws/src/walkie-vision/`, written by `pixi run import-interfaces` | No |
 | Their build                       | `ros2_ws/build/`, `install/` and `log/`, written by `pixi run build-msgs` | No |
 | The cross-repository contract tests | `tests/test_interfaces.py`, `tests/test_cross_repo_contract.py` | Yes |
+| The import rules                  | `[tool.importlinter]` in `pyproject.toml`, checked by `tests/test_import_contracts.py` | Yes |
 
 !!! tip "Back up with `VACUUM INTO`, not `cp`"
     While the node runs, recent changes may still be in `walkie.db-wal`, so
