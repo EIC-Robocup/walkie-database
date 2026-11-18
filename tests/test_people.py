@@ -1,4 +1,5 @@
-"""Sessions and people, through walkie_database.people on a plain connection."""
+"""Sessions and people, through walkie_database.people and walkie_database.vector_tables
+on a plain connection."""
 
 import json
 import math
@@ -8,9 +9,9 @@ import numpy as np
 import pytest
 
 from walkie_database import demo, people
-from walkie_database.db import transaction
 from walkie_database.errors import Refused
 from walkie_database.people import APPEARANCE, FACE
+from walkie_database.store.connection import transaction
 from walkie_database.vector_tables import VectorTables, unit_vector, vector_tables
 
 FACE_MODEL = "arcface_w600k_r50"

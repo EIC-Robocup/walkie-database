@@ -84,15 +84,18 @@ pixi run db-browse
 | `src/walkie_database/people.py`     | The SQL behind the people and session services            |
 | `src/walkie_database/vector_tables.py` | Finds each model's vector table, and scales a vector to length 1 |
 | `src/walkie_database/errors.py`     | The refusals a caller may show                            |
-| `src/walkie_database/db.py`         | Opens the file with the same settings every time          |
-| `src/walkie_database/migrate.py`    | Applies the schema migrations                             |
-| `src/walkie_database/migrations/`   | The schema, as numbered SQL files                         |
+| `src/walkie_database/store/connection.py` | Opens the file with the same settings every time    |
+| `src/walkie_database/store/migrate.py` | Applies the schema migrations                          |
+| `src/walkie_database/store/migrations/` | The schema, as numbered SQL files                     |
+| `src/walkie_database/store/ledger.py` | Records the outcome of each write that carries a `request_id`, so a retry gets it back |
+| `src/walkie_database/store/lock.py` | The store's exclusive lock and its atomic replacement     |
+| `src/walkie_database/scene.py`      | Rooms, surfaces, the catalogue and relations              |
+| `src/walkie_database/events.py`     | The task's event log                                      |
 | `src/walkie_database/demo.py`       | The sample data that `db-seed` writes                     |
 | `src/walkie_database/maps.py`       | Reads a map folder for its digest, and checks a store against it (the map gate) |
 | `src/walkie_database/seed_store.py` | Builds a store's seed from reviewed files                 |
 | `src/walkie_database/seed_sim.py`   | Adapts a sim world's files into `seed_store`              |
 | `src/walkie_database/restore.py`    | Resets a stopped store to a seed                          |
-| `src/walkie_database/store_lock.py` | The store's exclusive lock and its atomic replacement     |
 | `src/walkie_map_id.py`              | The canonical map digest. Other repositories use this exact file |
 | `ros2_ws/src/walkie_database_msgs/` | The node's messages and services, built by `build-msgs`   |
 | `ros2_ws.repos`                     | The walkie-vision commit whose messages this repository nests |

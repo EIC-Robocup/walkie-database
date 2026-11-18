@@ -132,7 +132,6 @@ from walkie_database_msgs.srv import (
 from walkie_vision_msgs.msg import ObjectDetectionArray
 
 from walkie_database import object_memory_store, people
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.events import NewEvent
 from walkie_database.geometry import FramePose
@@ -156,7 +155,6 @@ from walkie_database.maps import (
     check_store,
     read_map_folder,
 )
-from walkie_database.migrate import migrate
 from walkie_database.objects import OBJECT
 from walkie_database.queries import DEFAULT_THING_COSINE, ObjectRepository
 from walkie_database.results import (
@@ -171,7 +169,9 @@ from walkie_database.results import (
     to_query,
 )
 from walkie_database.results import to_time as _time
-from walkie_database.store_lock import StoreLock, StoreLocked
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.lock import StoreLock, StoreLocked
+from walkie_database.store.migrate import migrate
 from walkie_database.vector_tables import VectorTables, vector_tables
 
 # max_results of FindObjects and MatchPeople when the caller sends 0, and the

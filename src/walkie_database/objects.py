@@ -1,9 +1,9 @@
 """Object ids, new object rows, tombstones and object vectors.
 
 Everything here takes a plain :class:`sqlite3.Connection`, as
-:func:`walkie_database.db.connect` opens it, and plain Python values, so the
-tests can call it without ROS. Nothing here decides a state, merges objects or
-reads a detection.
+:func:`walkie_database.store.connection.connect` opens it, and plain Python
+values, so the tests can call it without ROS. Nothing here decides a state,
+merges objects or reads a detection.
 
 An object id is durable. It is reserved in a committed transaction before
 anyone sees it, and it is never given again, also after a delete, a restart or
@@ -25,8 +25,8 @@ from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-from walkie_database.db import transaction
 from walkie_database.errors import Refused
+from walkie_database.store.connection import transaction
 from walkie_database.vector_tables import unit_vector, vector_tables
 
 MAX_LINK_HOPS = 32  # the most links followed from one object

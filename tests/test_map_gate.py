@@ -31,11 +31,11 @@ from walkie_database_msgs.msg import ModelVector
 from walkie_database_msgs.srv import FindObjects, RememberPerson, StartSession
 
 from walkie_database import seed_store
-from walkie_database.db import connect, transaction
 from walkie_database.maps import MapGateError
 from walkie_database.node import DatabaseNode
 from walkie_database.restore import restore
-from walkie_database.store_lock import StoreLock, StoreLocked, lock_path
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.lock import StoreLock, StoreLocked, lock_path
 
 ROOT = Path(__file__).resolve().parents[1]
 SIM_TIME = 1234.5

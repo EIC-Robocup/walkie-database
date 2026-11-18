@@ -24,7 +24,7 @@ from contextlib import closing
 from pathlib import Path
 from types import TracebackType
 
-from walkie_database.db import MEMORY, connect
+from walkie_database.store.connection import MEMORY, connect
 
 
 class StoreLocked(RuntimeError):

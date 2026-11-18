@@ -9,9 +9,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused
-from walkie_database.migrate import migrate
 from walkie_database.objects import (
     MAX_LINK_HOPS,
     MAX_SEARCH_RESULTS,
@@ -26,6 +24,8 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.migrate import migrate
 
 BOX = ObjectBox(center=(1.0, 2.0, 0.5), size=(0.2, 0.4, 0.6), stamp=12.0)
 SHARES = [0.5, 0.25, 0.25, 0, 0, 0, 0, 0, 0, 0, 0, 0]

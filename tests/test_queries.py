@@ -16,7 +16,6 @@ from query_helpers import (
     yaw_rotation,
 )
 
-from walkie_database.db import transaction
 from walkie_database.errors import Refused
 from walkie_database.geometry import FramePose
 from walkie_database.objects import tombstone_object
@@ -27,6 +26,7 @@ from walkie_database.queries import (
     belief_now,
     score_of,
 )
+from walkie_database.store.connection import transaction
 
 
 @pytest.fixture

@@ -44,12 +44,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused
 from walkie_database.maps import CLOCK_KINDS, MapFolder, check_store, read_map_folder
-from walkie_database.migrate import load_migrations, schema_version
 from walkie_database.seed_store import COUNTERS, REFUSALS, check_seed_contents, read_counters
-from walkie_database.store_lock import (
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.lock import (
     StoreLock,
     checkpoint_closed_store,
     discard_temp,
@@ -58,6 +57,7 @@ from walkie_database.store_lock import (
     side_file,
     temp_beside,
 )
+from walkie_database.store.migrate import load_migrations, schema_version
 
 
 def _quick_check(conn: sqlite3.Connection, what: object) -> None:

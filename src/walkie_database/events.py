@@ -1,4 +1,4 @@
-"""RememberEvent and FindEvents, on top of the task log's helpers.
+"""The task's log, and RememberEvent and FindEvents on top of it.
 
 A retried request gets the first answer and writes nothing. The ledger holds ids and
 a time and never the text, so a retry after the session was forgotten gets no text
@@ -7,23 +7,138 @@ back (ADR-0022). The server cannot check that text has no personal details.
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from walkie_database.db import transaction
 from walkie_database.errors import Refused, Rejected
 from walkie_database.geometry import FramePose, yaw_of
-from walkie_database.object_context import (
-    add_event,
-    current_object,
-    find_write,
-    record_write,
-    room_at,
-)
+from walkie_database.objects import require_transaction
 from walkie_database.people import open_session
+from walkie_database.scene import current_object, room_at
+from walkie_database.store.connection import integrity_as_refused, transaction
+from walkie_database.store.ledger import find_write, record_write
 
 REMEMBER_EVENT = "remember_event"
+EVENT_KINDS = ("action", "note", "error", "handover")
+MAX_EVENT_TEXT = 512
+MAX_EVENT_RESULTS = 100  # per find_events call
+
+
+# The task's log --------------------------------------------------------------
+
+
+def add_event(
+    conn: sqlite3.Connection,
+    map_id: str,
+    kind: str,
+    text: str,
+    now: float,
+    *,
+    pose: tuple[float, float, float] | None = None,
+    room_id: int | None = None,
+    object_id: int | None = None,
+    person_id: int | None = None,
+    session_id: int | None = None,
+    task_id: str | None = None,
+    cause: str | None = None,
+) -> int:
+    """Add one event to the log, and return its id.
+
+    *pose* is x, y and yaw in the map, or None when it is not known. A person who
+    belongs to a session can be named only with that session, so that forgetting
+    it finds the event. The text must carry no personal details. Length and kind
+    can be checked here, and the meaning of free text cannot (ADR-0022).
+
+    The id is one that no event has ever had, also after a delete or a restart
+    (migration 0007).
+    """
+    require_transaction(conn, "add_event")
+    if kind not in EVENT_KINDS:
+        raise Refused(f"An event's kind is one of {', '.join(EVENT_KINDS)}, not {kind}.")
+    text = text.strip()
+    if not 1 <= len(text) <= MAX_EVENT_TEXT:
+        raise Refused(f"An event's text is 1 to {MAX_EVENT_TEXT} characters, not {len(text)}.")
+    if "\x00" in text:
+        raise Refused("An event's text has a NUL character.")
+    if pose is not None and not all(math.isfinite(value) for value in pose):
+        raise Refused("An event's pose has a NaN or infinite value.")
+    for table, row_id in (("room", room_id), ("object", object_id)):
+        if row_id is not None:
+            row = conn.execute(f"SELECT map_id FROM {table} WHERE id = ?", (row_id,)).fetchone()
+            if row is None:
+                raise Refused(f"The event names {table} {row_id}, which does not exist.")
+            if row["map_id"] != map_id:
+                raise Refused(f"The event's {table} {row_id} is not on map {map_id}.")
+    if person_id is not None:
+        person = conn.execute("SELECT session_id FROM person WHERE id = ?", (person_id,)).fetchone()
+        if person is None:
+            raise Refused(f"The event names person {person_id}, who does not exist.")
+        if person["session_id"] is not None and person["session_id"] != session_id:
+            raise Refused(f"Person {person_id} belongs to session {person['session_id']}.")
+    x, y, yaw = pose if pose is not None else (None, None, None)
+    with integrity_as_refused():
+        return conn.execute(
+            """INSERT INTO event (id, ts, kind, text, map_id, x, y, yaw, room_id, object_id,
+                                  person_id, session_id, task_id, cause)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (_next_event_id(conn), now, kind, text, map_id, x, y, yaw, room_id, object_id,
+             person_id, session_id, task_id, cause),
+        ).lastrowid
+
+
+def _next_event_id(conn: sqlite3.Connection) -> int | None:
+    """The id after the largest one any event has had.
+
+    A store before migration 0007 has no event counter. None then lets SQLite choose
+    the id, as it did at that schema.
+    """
+    row = conn.execute("SELECT id + 1 FROM last_id WHERE table_name = 'event'").fetchone()
+    return None if row is None else row[0]
+
+
+def _match_terms(text: str) -> str:
+    """Words as FTS5 strings, so that a caller's text is never MATCH syntax."""
+    words = text.replace("\x00", " ").split()
+    return " ".join('"' + word.replace('"', '""') + '"' for word in words)
+
+
+def find_events(
+    conn: sqlite3.Connection,
+    map_id: str,
+    *,
+    text: str = "",
+    since: float | None = None,
+    room_id: int | None = None,
+    max_results: int = 20,
+) -> tuple[list[sqlite3.Row], bool]:
+    """Events of *map_id*, newest first, and whether more matched than were returned.
+
+    Every word of *text* must match, in any word form. Blank *text* means any.
+    """
+    if not 1 <= max_results <= MAX_EVENT_RESULTS:
+        raise Refused(f"max_results must be from 1 to {MAX_EVENT_RESULTS}, not {max_results}.")
+    where = "e.map_id = ?"
+    parameters: list[object] = [map_id]
+    terms = _match_terms(text)
+    if terms:
+        where += " AND e.id IN (SELECT rowid FROM event_fts WHERE event_fts MATCH ?)"
+        parameters.append(terms)
+    if since is not None:
+        where += " AND e.ts >= ?"
+        parameters.append(since)
+    if room_id is not None:
+        where += " AND e.room_id = ?"
+        parameters.append(room_id)
+    rows = conn.execute(
+        f"SELECT e.* FROM event AS e WHERE {where} ORDER BY e.ts DESC, e.id DESC LIMIT ?",
+        [*parameters, max_results + 1],
+    ).fetchall()
+    return rows[:max_results], len(rows) > max_results
+
+
+# RememberEvent and FindEvents ------------------------------------------------
 
 
 @dataclass(frozen=True)

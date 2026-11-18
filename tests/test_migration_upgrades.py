@@ -6,22 +6,20 @@ import sqlite3
 import numpy as np
 import pytest
 
-from walkie_database.db import connect, transaction
-from walkie_database.events import REMEMBER_EVENT
-from walkie_database.migrate import Migration, load_migrations, migrate, schema_version
-from walkie_database.object_context import (
-    add_event,
+from walkie_database.events import REMEMBER_EVENT, add_event, find_events
+from walkie_database.objects import object_id_highwater, reserve_object_ids
+from walkie_database.people import end_session
+from walkie_database.scene import (
     add_surface,
-    find_events,
-    record_write,
     relations,
     room_at,
     room_by_key,
     room_outline,
     set_relation,
 )
-from walkie_database.objects import object_id_highwater, reserve_object_ids
-from walkie_database.people import end_session
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.ledger import record_write
+from walkie_database.store.migrate import Migration, load_migrations, migrate, schema_version
 
 # Longer than 12 bytes, so that vec0 keeps it outside its fixed metadata slot.
 MAP_ID = "chula-pat14-6-2026-11-05-abcd1234"

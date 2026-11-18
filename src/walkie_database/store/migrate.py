@@ -56,9 +56,9 @@ def schema_version(conn: sqlite3.Connection) -> int:
 def migrate(conn: sqlite3.Connection, migrations: list[Migration] | None = None) -> int:
     """Apply every migration newer than the database, and return the new version.
 
-    *conn* must be in autocommit mode, as :func:`walkie_database.db.connect`
-    opens it. Raises SchemaTooNewError when the database is newer than the
-    newest migration.
+    *conn* must be in autocommit mode, as
+    :func:`walkie_database.store.connection.connect` opens it. Raises
+    SchemaTooNewError when the database is newer than the newest migration.
     """
     if migrations is None:
         migrations = load_migrations()

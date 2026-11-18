@@ -9,6 +9,8 @@ from pathlib import Path
 
 import sqlite_vec
 
+from walkie_database.errors import Refused
+
 MEMORY = ":memory:"
 
 
@@ -70,3 +72,12 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
+
+
+@contextmanager
+def integrity_as_refused() -> Iterator[None]:
+    """Turn a constraint failure into a refusal that names the rule it broke."""
+    try:
+        yield
+    except sqlite3.IntegrityError as error:
+        raise Refused(str(error)) from None

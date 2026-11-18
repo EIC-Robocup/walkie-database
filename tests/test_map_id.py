@@ -391,7 +391,7 @@ def test_a_wheel_holds_the_module_beside_the_package(tmp_path):
     assert "walkie_map_id.py" in names
     assert "walkie_database/maps.py" in names
     assert "walkie_database/node.py" in names
-    assert any(name.startswith("walkie_database/migrations/") for name in names)
+    assert any(name.startswith("walkie_database/store/migrations/") for name in names)
 
 
 def _write_map(directory, text=MAP_YAML, image="map.pgm", pgm=PGM):

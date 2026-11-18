@@ -21,9 +21,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from walkie_database.db import transaction
 from walkie_database.geometry import yaw_of
-from walkie_database.object_context import add_surface, room_at, set_relation, usable_surfaces
 from walkie_database.object_memory import ANCHOR, MOVABLE, Box, Maintenance, MergeConfig, ObjectMemory, Track
 from walkie_database.objects import (
     OBJECT,
@@ -36,6 +34,8 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
+from walkie_database.scene import add_surface, room_at, set_relation, usable_surfaces
+from walkie_database.store.connection import transaction
 from walkie_database.vector_tables import vector_tables
 
 CONFIRMED_STATE = "present"

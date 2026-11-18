@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from walkie_database.db import MEMORY, connect
-from walkie_database.store_lock import (
+from walkie_database.store.connection import MEMORY, connect
+from walkie_database.store.lock import (
     StoreLock,
     StoreLocked,
     checkpoint_closed_store,
@@ -55,7 +55,7 @@ def test_the_kernel_drops_the_lock_when_the_holder_is_killed(tmp_path):
     path = tmp_path / "walkie.db"
     script = (
         "import sys, time\n"
-        "from walkie_database.store_lock import StoreLock\n"
+        "from walkie_database.store.lock import StoreLock\n"
         "lock = StoreLock(sys.argv[1])\n"
         "lock.acquire()\n"
         "print('held', flush=True)\n"

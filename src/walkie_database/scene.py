@@ -1,49 +1,30 @@
-"""Records and queries for rooms, surfaces, the catalogue, relations and events.
+"""Records and queries for rooms, surfaces, the catalogue, relations and state changes.
 
 Everything here takes a plain :class:`sqlite3.Connection` and plain Python values,
 so the tests can call it without ROS. Helpers that write run inside the caller's
 transaction. Nothing here infers a relation, moves a state or runs when a timer
 fires. Those arrive with the object memory (ADR-0021, ADR-0022).
+
+The migration that created these tables keeps its old name,
+``0006_object_context.sql``, because a shipped migration never changes (ADR-0009).
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 
-from walkie_database.errors import Refused, Rejected, WriteConflict
+from walkie_database.errors import Refused, Rejected
 from walkie_database.objects import MAX_LINK_HOPS, require_transaction
+from walkie_database.store.connection import integrity_as_refused
 
 ON, INSIDE = "on", "inside"
 PREDICATES = (ON, INSIDE)
-EVENT_KINDS = ("action", "note", "error", "handover")
-MAX_EVENT_TEXT = 512
-MAX_EVENT_RESULTS = 100  # per find_events call
-
-MAX_REQUEST_ID = 128
-# JSON for the write ledger. The array and string limits keep a vector, a crop or
-# a mask out, whatever it is called.
-MAX_PAYLOAD_JSON = 16 * 1024
-MAX_OUTCOME_JSON = 4 * 1024
-MAX_JSON_ARRAY = 64
-MAX_JSON_STRING = 1024
-MAX_JSON_DEPTH = 8
 
 # What makes an anchor something an object can stand on or be inside.
 _USABLE_ANCHOR = "a.layer = 'anchor' AND a.geometry_valid = 1 AND a.state NOT IN ('discarded', 'merged')"
-
-
-@contextmanager
-def _integrity_as_refused() -> Iterator[None]:
-    """Turn a constraint failure into a refusal that names the rule it broke."""
-    try:
-        yield
-    except sqlite3.IntegrityError as error:
-        raise Refused(str(error)) from None
 
 
 def open_ring(outline: Sequence[Sequence[float]], where: str) -> list[list[float]]:
@@ -180,7 +161,7 @@ def add_surface(
     row = conn.execute("SELECT map_id FROM object WHERE id = ?", (anchor_id,)).fetchone()
     if row is None:
         raise Refused(f"Object {anchor_id} does not exist.")
-    with _integrity_as_refused():
+    with integrity_as_refused():
         return conn.execute(
             """INSERT INTO surface (map_id, anchor_id, key, z, outline, geometry_valid)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -256,7 +237,7 @@ def add_catalogue_item(
     normal = {_normal_alias(alias) for alias in aliases}
     if "" in normal:
         raise Refused(f"Catalogue item {official_name} has a blank alias.")
-    with _integrity_as_refused():
+    with integrity_as_refused():
         catalogue_id = conn.execute(
             """INSERT INTO object_catalogue
                    (map_id, official_name, category, default_place, weight_g, attributes)
@@ -353,7 +334,7 @@ def set_relation(
         if predicate == ON
         else "(src_id, dst_id) WHERE predicate = 'inside'"
     )
-    with _integrity_as_refused():
+    with integrity_as_refused():
         conn.execute(
             f"""INSERT INTO object_relation (src_id, dst_id, predicate, surface_id, weight, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -410,7 +391,7 @@ def add_object_event(
 ) -> int:
     """Record one state change of an object, and return its id. It changes no state."""
     require_transaction(conn, "add_object_event")
-    with _integrity_as_refused():
+    with integrity_as_refused():
         return conn.execute(
             """INSERT INTO object_event (object_id, ts, old_state, new_state, cause, task_id)
                VALUES (?, ?, ?, ?, ?, ?)""",
@@ -423,221 +404,3 @@ def object_events(conn: sqlite3.Connection, object_id: int) -> list[sqlite3.Row]
     return conn.execute(
         "SELECT * FROM object_event WHERE object_id = ? ORDER BY ts, id", (object_id,)
     ).fetchall()
-
-
-# The task's log --------------------------------------------------------------
-
-
-def add_event(
-    conn: sqlite3.Connection,
-    map_id: str,
-    kind: str,
-    text: str,
-    now: float,
-    *,
-    pose: tuple[float, float, float] | None = None,
-    room_id: int | None = None,
-    object_id: int | None = None,
-    person_id: int | None = None,
-    session_id: int | None = None,
-    task_id: str | None = None,
-    cause: str | None = None,
-) -> int:
-    """Add one event to the log, and return its id.
-
-    *pose* is x, y and yaw in the map, or None when it is not known. A person who
-    belongs to a session can be named only with that session, so that forgetting
-    it finds the event. The text must carry no personal details. Length and kind
-    can be checked here, and the meaning of free text cannot (ADR-0022).
-
-    The id is one that no event has ever had, also after a delete or a restart
-    (migration 0007).
-    """
-    require_transaction(conn, "add_event")
-    if kind not in EVENT_KINDS:
-        raise Refused(f"An event's kind is one of {', '.join(EVENT_KINDS)}, not {kind}.")
-    text = text.strip()
-    if not 1 <= len(text) <= MAX_EVENT_TEXT:
-        raise Refused(f"An event's text is 1 to {MAX_EVENT_TEXT} characters, not {len(text)}.")
-    if "\x00" in text:
-        raise Refused("An event's text has a NUL character.")
-    if pose is not None and not all(math.isfinite(value) for value in pose):
-        raise Refused("An event's pose has a NaN or infinite value.")
-    for table, row_id in (("room", room_id), ("object", object_id)):
-        if row_id is not None:
-            row = conn.execute(f"SELECT map_id FROM {table} WHERE id = ?", (row_id,)).fetchone()
-            if row is None:
-                raise Refused(f"The event names {table} {row_id}, which does not exist.")
-            if row["map_id"] != map_id:
-                raise Refused(f"The event's {table} {row_id} is not on map {map_id}.")
-    if person_id is not None:
-        person = conn.execute("SELECT session_id FROM person WHERE id = ?", (person_id,)).fetchone()
-        if person is None:
-            raise Refused(f"The event names person {person_id}, who does not exist.")
-        if person["session_id"] is not None and person["session_id"] != session_id:
-            raise Refused(f"Person {person_id} belongs to session {person['session_id']}.")
-    x, y, yaw = pose if pose is not None else (None, None, None)
-    with _integrity_as_refused():
-        return conn.execute(
-            """INSERT INTO event (id, ts, kind, text, map_id, x, y, yaw, room_id, object_id,
-                                  person_id, session_id, task_id, cause)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (_next_event_id(conn), now, kind, text, map_id, x, y, yaw, room_id, object_id,
-             person_id, session_id, task_id, cause),
-        ).lastrowid
-
-
-def _next_event_id(conn: sqlite3.Connection) -> int | None:
-    """The id after the largest one any event has had.
-
-    A store before migration 0007 has no event counter. None then lets SQLite choose
-    the id, as it did at that schema.
-    """
-    row = conn.execute("SELECT id + 1 FROM last_id WHERE table_name = 'event'").fetchone()
-    return None if row is None else row[0]
-
-
-def _match_terms(text: str) -> str:
-    """Words as FTS5 strings, so that a caller's text is never MATCH syntax."""
-    words = text.replace("\x00", " ").split()
-    return " ".join('"' + word.replace('"', '""') + '"' for word in words)
-
-
-def find_events(
-    conn: sqlite3.Connection,
-    map_id: str,
-    *,
-    text: str = "",
-    since: float | None = None,
-    room_id: int | None = None,
-    max_results: int = 20,
-) -> tuple[list[sqlite3.Row], bool]:
-    """Events of *map_id*, newest first, and whether more matched than were returned.
-
-    Every word of *text* must match, in any word form. Blank *text* means any.
-    """
-    if not 1 <= max_results <= MAX_EVENT_RESULTS:
-        raise Refused(f"max_results must be from 1 to {MAX_EVENT_RESULTS}, not {max_results}.")
-    where = "e.map_id = ?"
-    parameters: list[object] = [map_id]
-    terms = _match_terms(text)
-    if terms:
-        where += " AND e.id IN (SELECT rowid FROM event_fts WHERE event_fts MATCH ?)"
-        parameters.append(terms)
-    if since is not None:
-        where += " AND e.ts >= ?"
-        parameters.append(since)
-    if room_id is not None:
-        where += " AND e.room_id = ?"
-        parameters.append(room_id)
-    rows = conn.execute(
-        f"SELECT e.* FROM event AS e WHERE {where} ORDER BY e.ts DESC, e.id DESC LIMIT ?",
-        [*parameters, max_results + 1],
-    ).fetchall()
-    return rows[:max_results], len(rows) > max_results
-
-
-# Retried writes --------------------------------------------------------------
-
-
-def _check_json(value: object, where: str, depth: int = 0) -> None:
-    """Refuse anything that is not small, plain JSON."""
-    if depth > MAX_JSON_DEPTH:
-        raise Refused(f"{where} is nested over {MAX_JSON_DEPTH} levels.")
-    if value is None or isinstance(value, (bool, int)):
-        return
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise Refused(f"{where} has a NaN or infinite value.")
-    elif isinstance(value, str):
-        if len(value) > MAX_JSON_STRING:
-            raise Refused(f"{where} has a string over {MAX_JSON_STRING} characters.")
-    elif isinstance(value, (list, tuple)):
-        if len(value) > MAX_JSON_ARRAY:
-            raise Refused(f"{where} has an array over {MAX_JSON_ARRAY} items. Raw data stays out.")
-        for item in value:
-            _check_json(item, where, depth + 1)
-    elif isinstance(value, dict):
-        if len(value) > MAX_JSON_ARRAY:
-            raise Refused(f"{where} has an object over {MAX_JSON_ARRAY} keys.")
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise Refused(f"{where} has a key that is not a string.")
-            _check_json(key, where, depth + 1)
-            _check_json(item, where, depth + 1)
-    else:
-        raise Refused(f"{where} holds {type(value).__name__}, which is not JSON.")
-
-
-def canonical_json(value: object, *, limit: int, where: str = "The value") -> str:
-    """*value* as one exact JSON text: sorted keys, no spaces, at most *limit* bytes."""
-    _check_json(value, where)
-    text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-                      allow_nan=False)
-    try:
-        size = len(text.encode())
-    except UnicodeEncodeError:
-        raise Refused(f"{where} has text that is not valid Unicode.") from None
-    if size > limit:
-        raise Refused(f"{where} is over {limit} bytes of JSON.")
-    return text
-
-
-def payload_hash(payload: object) -> str:
-    """The SHA-256 of a request's canonical JSON, as lowercase hex."""
-    text = canonical_json(payload, limit=MAX_PAYLOAD_JSON, where="The payload")
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def find_write(
-    conn: sqlite3.Connection, request_id: str, operation: str, payload: object
-) -> dict | None:
-    """The recorded outcome of this same request, or None when it is new.
-
-    Raises WriteConflict when the id was used with another operation or payload.
-    """
-    if not 1 <= len(request_id) <= MAX_REQUEST_ID:
-        raise Refused(f"A request id is 1 to {MAX_REQUEST_ID} characters, not {len(request_id)}.")
-    digest = payload_hash(payload)
-    row = conn.execute(
-        "SELECT operation, payload_hash, outcome_json FROM write_request WHERE request_id = ?",
-        (request_id,),
-    ).fetchone()
-    if row is None:
-        return None
-    if row["operation"] != operation:
-        raise WriteConflict(f"Request {request_id} was already used for {row['operation']}.")
-    if row["payload_hash"] != digest:
-        raise WriteConflict(f"Request {request_id} was already used with a different payload.")
-    return json.loads(row["outcome_json"])
-
-
-def record_write(
-    conn: sqlite3.Connection,
-    request_id: str,
-    task_id: str,
-    operation: str,
-    payload: object,
-    outcome: dict[str, object],
-    now: float,
-) -> dict:
-    """Record a write's outcome, in the transaction of the write it describes.
-
-    Returns the outcome to answer with: the earlier one, when this same request was
-    already recorded. The outcome is ids and statuses. An event's text or a person's
-    details stay out of it, because forgetting a session does not read this table.
-    """
-    require_transaction(conn, "record_write")
-    if not isinstance(outcome, dict):
-        raise Refused("A write's outcome is a JSON object.")
-    earlier = find_write(conn, request_id, operation, payload)
-    if earlier is not None:
-        return earlier
-    text = canonical_json(outcome, limit=MAX_OUTCOME_JSON, where="The outcome")
-    conn.execute(
-        """INSERT INTO write_request
-               (request_id, task_id, operation, payload_hash, outcome_json, committed_at)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (request_id, task_id, operation, payload_hash(payload), text, now),
-    )
-    return json.loads(text)

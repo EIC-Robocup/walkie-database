@@ -3,7 +3,7 @@
 import numpy as np
 
 from walkie_database import demo
-from walkie_database.db import connect
+from walkie_database.store.connection import connect
 
 
 def test_every_object_is_inside_its_room(db):

@@ -31,20 +31,20 @@ from seed_helpers import (
 from walkie_map_id import make_map_id
 
 import walkie_database
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused
 from walkie_database.maps import read_map_folder
-from walkie_database.migrate import load_migrations, migrate, schema_version
-from walkie_database.object_context import (
+from walkie_database.objects import NewObject, insert_object, reserve_object_ids
+from walkie_database.queries import ObjectFilter, ObjectRepository
+from walkie_database.scene import (
     find_catalogue_items,
     room_at,
     room_outline,
     usable_surfaces,
 )
-from walkie_database.objects import NewObject, insert_object, reserve_object_ids
-from walkie_database.queries import ObjectFilter, ObjectRepository
 from walkie_database.seed_store import RUN_TABLES, SEED_STORE_ID, main, write_seed
-from walkie_database.store_lock import StoreLock, lock_path
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.lock import StoreLock, lock_path
+from walkie_database.store.migrate import load_migrations, migrate, schema_version
 
 CLIP = "clip_vit_b16"
 SHA = "a" * 64
@@ -919,7 +919,7 @@ def test_a_real_vector_is_stored_as_a_unit_vector(tmp_path, folder, map_id, outp
 
 def test_no_seed_tool_imports_a_model_or_the_sample_house():
     source = Path(walkie_database.__file__).parent
-    for name in ("seed_store.py", "seed_sim.py", "restore.py", "maps.py", "store_lock.py"):
+    for name in ("seed_store.py", "seed_sim.py", "restore.py", "maps.py", "store/lock.py"):
         tree = ast.parse((source / name).read_text())
         imported = set()
         for statement in ast.walk(tree):

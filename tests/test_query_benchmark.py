@@ -14,10 +14,10 @@ import numpy as np
 import pytest
 from query_helpers import KITCHEN, LIVING, MODEL, NOW, Store, at, random_unit
 
-from walkie_database.db import connect
-from walkie_database.migrate import migrate
-from walkie_database.object_context import ATTRIBUTE_VALUES
 from walkie_database.queries import ObjectFilter
+from walkie_database.scene import ATTRIBUTE_VALUES
+from walkie_database.store.connection import connect
+from walkie_database.store.migrate import migrate
 
 COUNT = 500
 REPEATS = 30

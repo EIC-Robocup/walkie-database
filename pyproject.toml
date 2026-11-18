@@ -20,7 +20,7 @@ py-modules = ["walkie_map_id"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-walkie_database = ["migrations/*.sql"]
+walkie_database = ["store/migrations/*.sql"]
 
 # The package's import rules. tests/test_import_contracts.py checks them in-process.
 # walkie_map_id is not a root package: grimp builds graphs of packages only, and it is
@@ -42,24 +42,26 @@ type = "forbidden"
 as_packages = false
 source_modules = [
     "walkie_database",
-    "walkie_database.db",
     "walkie_database.demo",
     "walkie_database.errors",
     "walkie_database.events",
     "walkie_database.geometry",
     "walkie_database.maps",
-    "walkie_database.migrate",
-    "walkie_database.object_context",
     "walkie_database.object_memory",
     "walkie_database.object_memory_store",
     "walkie_database.objects",
     "walkie_database.people",
     "walkie_database.queries",
     "walkie_database.restore",
+    "walkie_database.scene",
     "walkie_database.scene_furniture",
     "walkie_database.seed_sim",
     "walkie_database.seed_store",
-    "walkie_database.store_lock",
+    "walkie_database.store",
+    "walkie_database.store.connection",
+    "walkie_database.store.ledger",
+    "walkie_database.store.lock",
+    "walkie_database.store.migrate",
     "walkie_database.vector_tables",
 ]
 # The ROS packages the package imports. tests/test_import_contracts.py fails when the
@@ -94,13 +96,14 @@ source_modules = [
 forbidden_modules = [
     "sqlite3",
     "sqlite_vec",
-    "walkie_database.db",
-    "walkie_database.migrate",
-    "walkie_database.store_lock",
+    "walkie_database.store.connection",
+    "walkie_database.store.migrate",
+    "walkie_database.store.lock",
+    "walkie_database.store.ledger",
     "walkie_database.people",
     "walkie_database.vector_tables",
     "walkie_database.objects",
-    "walkie_database.object_context",
+    "walkie_database.scene",
     "walkie_database.events",
     "walkie_database.queries",
     "walkie_database.object_memory_store",

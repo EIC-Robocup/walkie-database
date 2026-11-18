@@ -791,7 +791,7 @@ writes a tombstone when it merges two stored objects.
 
 ### Rooms, surfaces and relations
 
-`src/walkie_database/object_context.py` holds the helpers for these tables. They
+`src/walkie_database/scene.py` holds the helpers for these tables. They
 record what a caller states
 ([ADR-0021](decisions/0021-rooms-and-object-queries.md)). The object memory is the
 one caller that infers: it measures each anchor's top surface and states `on`
@@ -1461,15 +1461,17 @@ accuracy and query latency under load. No fake test stands in for these.
 | Sample data, for learning and demos | `data/demo.db`, written by `pixi run db-seed` ([setup step 6](../setup/06-sample-data-and-browser.md)). It is not a store's seed. | No |
 | Images of detections and faces    | Files on disk. The database keeps their path in `crop_path` | No |
 | Raw detections, for re-tuning     | A `ros2 bag` of the detection topic ([ADR-0011](decisions/0011-merge-clouds-in-memory.md)) | No |
-| The schema                        | `src/walkie_database/migrations/`           | Yes    |
-| Connection settings               | `src/walkie_database/db.py`                 | Yes    |
+| The schema                        | `src/walkie_database/store/migrations/`     | Yes    |
+| Connection settings               | `src/walkie_database/store/connection.py`   | Yes    |
 | Object ids, rows and tombstones   | `src/walkie_database/objects.py`            | Yes    |
-| Rooms, surfaces, the catalogue, relations, the log and retried writes | `src/walkie_database/object_context.py` | Yes |
+| Rooms, surfaces, the catalogue and relations | `src/walkie_database/scene.py`   | Yes    |
+| The task's log                    | `src/walkie_database/events.py`             | Yes    |
+| Retried writes                    | `src/walkie_database/store/ledger.py`       | Yes    |
 | The map identity helper           | `src/walkie_map_id.py`                      | Yes    |
 | The map folder and the gate       | `src/walkie_database/maps.py`               | Yes    |
 | The seed tools                    | `src/walkie_database/seed_store.py`, `seed_sim.py` | Yes |
 | The restore tool                  | `src/walkie_database/restore.py`            | Yes    |
-| The lock and the atomic install   | `src/walkie_database/store_lock.py`         | Yes    |
+| The lock and the atomic install   | `src/walkie_database/store/lock.py`         | Yes    |
 | The node's messages and services  | `ros2_ws/src/walkie_database_msgs/`         | Yes    |
 | The walkie-vision commit they nest | `ros2_ws.repos`                            | Yes    |
 | The clone of that commit          | `ros2_ws/src/walkie-vision/`, written by `pixi run import-interfaces` | No |

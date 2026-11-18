@@ -14,9 +14,9 @@ from walkie_database_msgs.srv import (
 )
 
 from walkie_database import demo
-from walkie_database.db import connect
-from walkie_database.migrate import load_migrations, schema_version
 from walkie_database.node import DatabaseNode
+from walkie_database.store.connection import connect
+from walkie_database.store.migrate import load_migrations, schema_version
 
 FACE_MODEL = "arcface_w600k_r50"
 APPEARANCE_MODEL = "osnet_x1_0_msmt17"

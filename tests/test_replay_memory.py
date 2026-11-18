@@ -10,8 +10,8 @@ import pytest
 from seed_helpers import anchor, anchors_document, map_id_of, rooms_document, seed_argv, write_map_folder
 
 from walkie_database import seed_store
-from walkie_database.db import connect
 from walkie_database.object_memory import ANCHOR, MapDetection, MergeConfig
+from walkie_database.store.connection import connect
 
 REPO = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("tools_replay_memory", REPO / "tools" / "replay_memory.py")

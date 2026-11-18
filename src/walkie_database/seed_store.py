@@ -47,7 +47,6 @@ from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
-from walkie_database.db import MEMORY, connect, transaction
 from walkie_database.errors import Refused
 from walkie_database.events import REMEMBER_EVENT
 from walkie_database.maps import (
@@ -59,14 +58,6 @@ from walkie_database.maps import (
     parse_yaml_mapping,
     read_map_folder,
 )
-from walkie_database.migrate import load_migrations, migrate, schema_version
-from walkie_database.object_context import (
-    add_catalogue_item,
-    add_surface,
-    check_attributes,
-    open_ring,
-    set_room_shape,
-)
 from walkie_database.objects import (
     OBJECT,
     NewObject,
@@ -76,8 +67,15 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
-from walkie_database.vector_tables import unit_vector, vector_tables
-from walkie_database.store_lock import (
+from walkie_database.scene import (
+    add_catalogue_item,
+    add_surface,
+    check_attributes,
+    open_ring,
+    set_room_shape,
+)
+from walkie_database.store.connection import MEMORY, connect, transaction
+from walkie_database.store.lock import (
     StoreLock,
     StoreLocked,
     checkpoint_closed_store,
@@ -86,6 +84,8 @@ from walkie_database.store_lock import (
     real_path,
     temp_beside,
 )
+from walkie_database.store.migrate import load_migrations, migrate, schema_version
+from walkie_database.vector_tables import unit_vector, vector_tables
 from walkie_map_id import make_map_id
 
 SCHEMA_VERSION = 1  # of the rooms, anchors and catalogue files

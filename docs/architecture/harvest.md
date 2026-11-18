@@ -530,7 +530,7 @@ real world's map yet.
 | Piece | Repository | Location |
 | ----- | ---------- | -------- |
 | Sim seed builder | walkie-database | `src/walkie_database/seed_sim.py`, on `seed_store.py` |
-| Restore tool and store lock | walkie-database | `src/walkie_database/restore.py`, `store_lock.py` |
+| Restore tool and store lock | walkie-database | `src/walkie_database/restore.py`, `store/lock.py` |
 | Their tasks | walkie-database | `db-seed-sim`, `db-seed-store`, `db-restore` and `db-memory` in `pixi.toml` |
 | Their tests | walkie-database | See [Testing](#testing) |
 | The database node | walkie-database | `src/walkie_database/node.py` |

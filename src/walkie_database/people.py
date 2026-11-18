@@ -1,8 +1,8 @@
 """Sessions and people: the work behind the node's people services.
 
 Everything here takes a plain :class:`sqlite3.Connection`, as
-:func:`walkie_database.db.connect` opens it, and plain Python values, so the
-tests can call it without ROS.
+:func:`walkie_database.store.connection.connect` opens it, and plain Python
+values, so the tests can call it without ROS.
 
 The open session is the ``session`` row with ``ended_at`` NULL. Migration
 0003 allows at most one (ADR-0017). Nothing about it is kept in memory.
@@ -18,8 +18,8 @@ import sqlite3
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from walkie_database.db import transaction
 from walkie_database.errors import Refused
+from walkie_database.store.connection import transaction
 from walkie_database.vector_tables import unit_vector, vector_tables
 
 FACE, APPEARANCE = "face", "appearance"

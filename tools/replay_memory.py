@@ -50,14 +50,14 @@ from tf2_ros import Buffer, TransformException
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from walkie_database.db import connect, transaction  # noqa: E402
 from walkie_database.errors import Rejected  # noqa: E402
 from walkie_database.ingress import check_observation, stamp_seconds  # noqa: E402
-from walkie_database.migrate import migrate  # noqa: E402
 from walkie_database.object_intake import map_detections  # noqa: E402
 from walkie_database.object_memory import ANCHOR, MOVABLE, Maintenance, MapDetection, MergeConfig, ObjectMemory  # noqa: E402
 from walkie_database.object_memory_store import load_relations, load_tracks, save  # noqa: E402
 from walkie_database.objects import OBJECT  # noqa: E402
+from walkie_database.store.connection import connect, transaction  # noqa: E402
+from walkie_database.store.migrate import migrate  # noqa: E402
 from walkie_database.vector_tables import vector_tables  # noqa: E402
 
 LOOKUP_DELAY_S = 0.05  # the node's TF lookup timeout

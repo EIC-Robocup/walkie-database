@@ -8,13 +8,13 @@ import numpy as np
 import pytest
 from test_object_memory import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
 
-from walkie_database.db import connect, transaction
-from walkie_database.migrate import migrate
-from walkie_database.object_context import relations, set_room_shape
 from walkie_database.object_memory import ANCHOR, MOVABLE, Maintenance, MergeConfig, ObjectMemory
 from walkie_database.object_memory_store import load_tracks, save, surface_key
 from walkie_database.objects import search_object_vectors
 from walkie_database.queries import ObjectRepository
+from walkie_database.scene import relations, set_room_shape
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.migrate import migrate
 
 MAP = "m1"
 CONFIG = MergeConfig(confirm_views=2)

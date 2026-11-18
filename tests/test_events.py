@@ -4,11 +4,11 @@ import pytest
 from query_helpers import KITCHEN, MAP_ID, NOW, Store, at, nowhere
 
 from walkie_database import people
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused, WriteConflict
 from walkie_database.events import REMEMBER_EVENT, NewEvent
-from walkie_database.migrate import migrate
-from walkie_database.object_context import record_write
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.ledger import record_write
+from walkie_database.store.migrate import migrate
 from walkie_database.vector_tables import vector_tables
 
 

@@ -3,7 +3,7 @@ import sqlite3
 import numpy as np
 import pytest
 
-from walkie_database.db import connect, transaction
+from walkie_database.store.connection import connect, transaction
 
 
 def test_extensions_are_available():

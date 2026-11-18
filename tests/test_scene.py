@@ -6,33 +6,19 @@ import sqlite3
 import numpy as np
 import pytest
 
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused, WriteConflict
-from walkie_database.migrate import migrate
-from walkie_database.object_context import (
+from walkie_database.events import MAX_EVENT_RESULTS, MAX_EVENT_TEXT, add_event, find_events
+from walkie_database.objects import tombstone_object
+from walkie_database.scene import (
     INSIDE,
-    MAX_EVENT_RESULTS,
-    MAX_EVENT_TEXT,
-    MAX_JSON_ARRAY,
-    MAX_JSON_DEPTH,
-    MAX_JSON_STRING,
-    MAX_OUTCOME_JSON,
-    MAX_PAYLOAD_JSON,
-    MAX_REQUEST_ID,
     ON,
     add_catalogue_item,
-    add_event,
     add_object_event,
     add_surface,
-    canonical_json,
     find_catalogue_items,
-    find_events,
-    find_write,
     link_catalogue,
     object_events,
     object_weight_g,
-    payload_hash,
-    record_write,
     relations,
     room_at,
     room_by_key,
@@ -41,7 +27,20 @@ from walkie_database.object_context import (
     set_room_shape,
     usable_surfaces,
 )
-from walkie_database.objects import tombstone_object
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.ledger import (
+    MAX_JSON_ARRAY,
+    MAX_JSON_DEPTH,
+    MAX_JSON_STRING,
+    MAX_OUTCOME_JSON,
+    MAX_PAYLOAD_JSON,
+    MAX_REQUEST_ID,
+    canonical_json,
+    find_write,
+    payload_hash,
+    record_write,
+)
+from walkie_database.store.migrate import migrate
 
 KITCHEN = [[0, 0], [4, 0], [4, 3], [0, 3]]
 LIVING_ROOM = [[4, 0], [9, 0], [9, 3], [4, 3]]  # shares a wall with the kitchen

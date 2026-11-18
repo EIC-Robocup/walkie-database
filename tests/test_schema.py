@@ -7,8 +7,8 @@ import sqlite3
 import numpy as np
 import pytest
 
-from walkie_database.db import connect, transaction
-from walkie_database.migrate import load_migrations, migrate
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.migrate import load_migrations, migrate
 
 
 def unit(index: int) -> bytes:

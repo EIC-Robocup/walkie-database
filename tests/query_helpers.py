@@ -13,17 +13,17 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 
-from walkie_database.db import transaction
 from walkie_database.geometry import FramePose
-from walkie_database.object_context import (
+from walkie_database.objects import NewObject, ObjectBox, insert_object, reserve_object_ids, write_object_vector
+from walkie_database.queries import ObjectRepository
+from walkie_database.scene import (
     add_catalogue_item,
     add_surface,
     link_catalogue,
     set_relation,
     set_room_shape,
 )
-from walkie_database.objects import NewObject, ObjectBox, insert_object, reserve_object_ids, write_object_vector
-from walkie_database.queries import ObjectRepository
+from walkie_database.store.connection import transaction
 
 MAP_ID = "testlab-2026-10-16-0123abcd"
 OTHER_MAP = "otherlab-2026-10-16-4567cdef"

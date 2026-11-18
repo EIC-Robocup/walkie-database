@@ -18,14 +18,14 @@ from seed_helpers import (
 
 from walkie_database import restore as restore_tool
 from walkie_database import seed_store
-from walkie_database.db import connect, transaction
 from walkie_database.errors import Refused
-from walkie_database.events import REMEMBER_EVENT
-from walkie_database.migrate import migrate
-from walkie_database.object_context import add_event, record_write
+from walkie_database.events import REMEMBER_EVENT, add_event
 from walkie_database.objects import NewObject, insert_object, reserve_object_ids
 from walkie_database.restore import main, restore
-from walkie_database.store_lock import StoreLock
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.ledger import record_write
+from walkie_database.store.lock import StoreLock
+from walkie_database.store.migrate import migrate
 
 
 @pytest.fixture

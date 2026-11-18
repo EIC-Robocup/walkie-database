@@ -19,8 +19,8 @@ os.environ["ROS_AUTOMATIC_DISCOVERY_RANGE"] = "LOCALHOST"
 # they are imported, so it must be set before that.
 os.environ["ROS_PYTHON_CHECK_FIELDS"] = "1"
 
-from walkie_database.db import connect  # noqa: E402
-from walkie_database.migrate import migrate  # noqa: E402
+from walkie_database.store.connection import connect  # noqa: E402
+from walkie_database.store.migrate import migrate  # noqa: E402
 
 
 def pytest_configure(config):

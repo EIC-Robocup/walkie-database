@@ -23,8 +23,8 @@ from typing import NamedTuple
 
 import numpy as np
 
-from walkie_database.db import connect, transaction
-from walkie_database.migrate import migrate
+from walkie_database.store.connection import connect, transaction
+from walkie_database.store.migrate import migrate
 
 DEMO_PATH = Path("data/demo.db")
 MAP_ID = "demo-house"
