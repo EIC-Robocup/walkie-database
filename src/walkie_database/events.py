@@ -14,10 +14,9 @@ from dataclasses import dataclass
 
 from walkie_database.errors import Refused, Rejected
 from walkie_database.geometry import FramePose, yaw_of
-from walkie_database.objects import require_transaction
 from walkie_database.people import open_session
 from walkie_database.scene import current_object, room_at
-from walkie_database.store.connection import integrity_as_refused, transaction
+from walkie_database.store.connection import integrity_as_refused, require_transaction, transaction
 from walkie_database.store.ledger import find_write, record_write
 
 REMEMBER_EVENT = "remember_event"

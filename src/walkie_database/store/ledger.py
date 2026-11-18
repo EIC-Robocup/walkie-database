@@ -13,7 +13,7 @@ import math
 import sqlite3
 
 from walkie_database.errors import Refused, WriteConflict
-from walkie_database.objects import require_transaction
+from walkie_database.store.connection import require_transaction
 
 MAX_REQUEST_ID = 128
 # JSON for the write ledger. The array and string limits keep a vector, a crop or

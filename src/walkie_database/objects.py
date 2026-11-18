@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from walkie_database.errors import Refused
-from walkie_database.store.connection import transaction
+from walkie_database.store.connection import require_transaction, transaction
 from walkie_database.vector_tables import unit_vector, vector_tables
 
 MAX_LINK_HOPS = 32  # the most links followed from one object
@@ -34,12 +34,6 @@ MERGED_INTO, SPLIT_FROM = "merged_into", "split_from"
 _TOMBSTONE_STATES = ("discarded", "merged")
 OBJECT = "object"  # the kind of a vector table, as in object_clip_vit_b16
 MAX_SEARCH_RESULTS = 4096  # the largest k sqlite-vec takes
-
-
-def require_transaction(conn: sqlite3.Connection, helper: str) -> None:
-    """Refuse a helper that must commit together with the caller's other writes."""
-    if not conn.in_transaction:
-        raise Refused(f"{helper} runs inside the caller's transaction.")
 
 
 @dataclass(frozen=True)

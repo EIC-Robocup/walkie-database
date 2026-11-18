@@ -137,6 +137,14 @@ from walkie_database.events import NewEvent
 from walkie_database.geometry import FramePose
 from walkie_database.ingress import ObservationSlot, check_observation
 from walkie_database.localize import FrameSource, localize
+from walkie_database.maps import (
+    ROS_SIM,
+    WALL,
+    MapFolder,
+    MapGateError,
+    check_store,
+    read_map_folder,
+)
 from walkie_database.object_intake import map_detections
 from walkie_database.object_markers import cloud_message as memory_cloud_message
 from walkie_database.object_markers import marker_array
@@ -146,14 +154,6 @@ from walkie_database.object_memory import (
     Maintenance,
     MergeConfig,
     ObjectMemory,
-)
-from walkie_database.maps import (
-    ROS_SIM,
-    WALL,
-    MapFolder,
-    MapGateError,
-    check_store,
-    read_map_folder,
 )
 from walkie_database.objects import OBJECT
 from walkie_database.queries import DEFAULT_THING_COSINE, ObjectRepository

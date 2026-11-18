@@ -1,4 +1,11 @@
-"""Open the Walkie database with the extension and settings it needs."""
+"""Open the Walkie database and run writes in its transactions.
+
+:func:`connect` opens the database with the sqlite-vec extension and the
+settings it needs, :func:`transaction` runs a block as one write transaction,
+:func:`require_transaction` checks that a helper runs inside one, and
+:func:`integrity_as_refused` turns a constraint failure into a
+:class:`~walkie_database.errors.Refused`.
+"""
 
 from __future__ import annotations
 
@@ -72,6 +79,12 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         if conn.in_transaction:
             conn.execute("ROLLBACK")
         raise
+
+
+def require_transaction(conn: sqlite3.Connection, helper: str) -> None:
+    """Refuse a helper that must commit together with the caller's other writes."""
+    if not conn.in_transaction:
+        raise Refused(f"{helper} runs inside the caller's transaction.")
 
 
 @contextmanager

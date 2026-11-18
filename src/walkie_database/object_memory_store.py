@@ -29,13 +29,12 @@ from walkie_database.objects import (
     ObjectBox,
     _aabb,
     insert_object,
-    require_transaction,
     reserve_object_ids,
     tombstone_object,
     write_object_vector,
 )
 from walkie_database.scene import add_surface, room_at, set_relation, usable_surfaces
-from walkie_database.store.connection import transaction
+from walkie_database.store.connection import require_transaction, transaction
 from walkie_database.vector_tables import vector_tables
 
 CONFIRMED_STATE = "present"

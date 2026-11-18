@@ -17,8 +17,8 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from walkie_database.errors import Refused, Rejected
-from walkie_database.objects import MAX_LINK_HOPS, require_transaction
-from walkie_database.store.connection import integrity_as_refused
+from walkie_database.objects import MAX_LINK_HOPS
+from walkie_database.store.connection import integrity_as_refused, require_transaction
 
 ON, INSIDE = "on", "inside"
 PREDICATES = (ON, INSIDE)
