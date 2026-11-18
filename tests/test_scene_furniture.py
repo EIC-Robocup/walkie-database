@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from walkie_database.people import Refused
+from walkie_database.errors import Refused
 from walkie_database.scene_furniture import furniture_anchors, read_scene
 
 SCENE = """\

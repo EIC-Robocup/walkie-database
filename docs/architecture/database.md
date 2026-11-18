@@ -1118,7 +1118,7 @@ All three raise `ValueError` on anything else.
     string, and only warns when the map is not in the `map` table. In memory mode
     it passes [the map gate](#the-map-gate) first.
 
-`walkie_database.map_config` holds this repository's YAML side.
+`walkie_database.maps` holds this repository's YAML side.
 `digest_map_files(path)` reads a map YAML and the image it names, and
 `parse_map_yaml(text)` rejects malformed YAML, repeated keys and merge keys.
 `read_map_folder(path)` reads a whole map folder, and `check_store(...)` is the gate.
@@ -1466,7 +1466,7 @@ accuracy and query latency under load. No fake test stands in for these.
 | Object ids, rows and tombstones   | `src/walkie_database/objects.py`            | Yes    |
 | Rooms, surfaces, the catalogue, relations, the log and retried writes | `src/walkie_database/object_context.py` | Yes |
 | The map identity helper           | `src/walkie_map_id.py`                      | Yes    |
-| The map folder and the gate       | `src/walkie_database/map_config.py`         | Yes    |
+| The map folder and the gate       | `src/walkie_database/maps.py`               | Yes    |
 | The seed tools                    | `src/walkie_database/seed_store.py`, `seed_sim.py` | Yes |
 | The restore tool                  | `src/walkie_database/restore.py`            | Yes    |
 | The lock and the atomic install   | `src/walkie_database/store_lock.py`         | Yes    |

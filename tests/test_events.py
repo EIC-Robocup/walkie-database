@@ -5,10 +5,11 @@ from query_helpers import KITCHEN, MAP_ID, NOW, Store, at, nowhere
 
 from walkie_database import people
 from walkie_database.db import connect, transaction
+from walkie_database.errors import Refused, WriteConflict
 from walkie_database.events import REMEMBER_EVENT, NewEvent
 from walkie_database.migrate import migrate
-from walkie_database.object_context import WriteConflict, record_write
-from walkie_database.people import Refused
+from walkie_database.object_context import record_write
+from walkie_database.vector_tables import vector_tables
 
 
 @pytest.fixture
@@ -42,7 +43,7 @@ def rows(store, table: str) -> list:
 
 
 def face(conn) -> tuple[str, list[float]]:
-    model, length = next(iter(people.vector_tables(conn, people.FACE).lengths.items()))
+    model, length = next(iter(vector_tables(conn, people.FACE).lengths.items()))
     return model, [1.0] + [0.0] * (length - 1)
 
 

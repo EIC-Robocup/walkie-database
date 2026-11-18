@@ -40,7 +40,7 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from walkie_database.people import Refused
+from walkie_database.errors import Refused
 from walkie_database.scene_furniture import furniture_anchors, read_scene
 from walkie_database.seed_store import (
     REFUSALS,

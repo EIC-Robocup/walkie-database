@@ -36,7 +36,7 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
-from walkie_database.people import vector_tables
+from walkie_database.vector_tables import vector_tables
 
 CONFIRMED_STATE = "present"
 CONFIRMED_P_EXIST = 0.9

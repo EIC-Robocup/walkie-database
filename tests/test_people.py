@@ -7,9 +7,11 @@ import sqlite3
 import numpy as np
 import pytest
 
-from walkie_database import people, seed
+from walkie_database import demo, people
 from walkie_database.db import transaction
-from walkie_database.people import APPEARANCE, FACE, Refused
+from walkie_database.errors import Refused
+from walkie_database.people import APPEARANCE, FACE
+from walkie_database.vector_tables import VectorTables, unit_vector, vector_tables
 
 FACE_MODEL = "arcface_w600k_r50"
 APPEARANCE_MODEL = "osnet_x1_0_msmt17"
@@ -150,7 +152,7 @@ def test_end_session_forgets_the_open_session(db):
 
 
 def test_end_session_forgets_a_named_ended_session(db):
-    seed.seed(db, now=NOW)
+    demo.seed(db, now=NOW)
 
     assert people.end_session(db, 1) == (1, 3)
     assert [row[0] for row in db.execute("SELECT name FROM person")] == ["Robin"]
@@ -462,7 +464,7 @@ def test_match_appearances_searches_only_the_open_session(db):
 
 
 def test_match_appearances_with_no_open_session_finds_no_one(db):
-    seed.seed(db, now=NOW)
+    demo.seed(db, now=NOW)
     stored = db.execute(f"SELECT embedding FROM {APPEARANCE_TABLE}").fetchone()[0]
     query = np.frombuffer(stored, np.float32)
 
@@ -556,7 +558,7 @@ def test_match_appearances_scans_the_samples_first(db):
 
 
 def test_facts_come_back_as_text(db):
-    seed.seed(db, now=NOW)
+    demo.seed(db, now=NOW)
     attributes = db.execute("SELECT attributes FROM person WHERE name = 'Charlie'").fetchone()[0]
 
     assert people.facts_of(attributes, 2) == [
@@ -567,8 +569,8 @@ def test_facts_come_back_as_text(db):
 
 
 def test_vector_tables_lists_the_models_of_each_kind(db):
-    assert people.vector_tables(db, FACE) == people.VectorTables({FACE_MODEL: 512}, [])
-    assert people.vector_tables(db, APPEARANCE) == people.VectorTables(
+    assert vector_tables(db, FACE) == VectorTables({FACE_MODEL: 512}, [])
+    assert vector_tables(db, APPEARANCE) == VectorTables(
         {APPEARANCE_MODEL: 512}, []
     )
 
@@ -579,7 +581,7 @@ def test_a_vector_table_with_an_unreadable_length_is_named_in_the_refusal(db):
         "face_id INTEGER PRIMARY KEY, vector FLOAT[8], person_id INTEGER)"
     )
 
-    assert people.vector_tables(db, FACE).unreadable == ["face_odd"]
+    assert vector_tables(db, FACE).unreadable == ["face_odd"]
     with pytest.raises(Refused, match="The table face_odd exists, but the node cannot read"):
         remember(db, face=[("odd", np.ones(8))])
 
@@ -594,10 +596,10 @@ def test_a_model_name_never_reaches_the_sql(db):
 
 
 def test_unit_vector_returns_float32_bytes_of_length_1():
-    tables = people.VectorTables({"m": 3}, [])
+    tables = VectorTables({"m": 3}, [])
 
     # The squares of these overflow float32.
-    blob = people.unit_vector(
+    blob = unit_vector(
         np.array([3e37, 4e37, 0], np.float32), model="m", tables=tables, kind=FACE, where="x"
     )
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import yaml
 from walkie_map_id import make_map_id
 
-from walkie_database.map_config import digest_map_files
+from walkie_database.maps import digest_map_files
 
 ARENA = "testlab"
 DATE = "2026-10-16"

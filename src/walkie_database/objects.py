@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 
 from walkie_database.db import transaction
-from walkie_database.people import Refused, unit_vector, vector_tables
+from walkie_database.errors import Refused
+from walkie_database.vector_tables import unit_vector, vector_tables
 
 MAX_LINK_HOPS = 32  # the most links followed from one object
 MERGED_INTO, SPLIT_FROM = "merged_into", "split_from"

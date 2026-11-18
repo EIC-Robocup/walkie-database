@@ -22,6 +22,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from walkie_database.errors import Rejected
 from walkie_database.events import EventRecord, NewEvent, event_record, remember_event
 from walkie_database.geometry import FramePose, Quaternion, Vector
 from walkie_database.migrate import schema_version
@@ -30,7 +31,6 @@ from walkie_database.object_context import (
     BOOLEAN_ATTRIBUTES,
     INSIDE,
     ON,
-    Rejected,
     current_object,
     find_events,
     relations,
@@ -38,7 +38,7 @@ from walkie_database.object_context import (
     usable_surfaces,
 )
 from walkie_database.objects import OBJECT
-from walkie_database.people import unit_vector, vector_tables
+from walkie_database.vector_tables import unit_vector, vector_tables
 
 STATES = ("candidate", "present", "grasping", "held", "missing", "handed_over", "discarded", "merged")
 DEFAULT_STATES = ("present", "held")

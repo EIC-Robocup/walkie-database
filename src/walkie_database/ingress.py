@@ -22,7 +22,7 @@ from std_msgs.msg import Header
 from vision_msgs.msg import BoundingBox2D
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
-from walkie_database.object_context import Rejected
+from walkie_database.errors import Rejected
 
 MAX_ARRAY_AGE_S = 1.0
 MAX_FUTURE_S = 0.005

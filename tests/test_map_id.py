@@ -20,7 +20,7 @@ import pytest
 import walkie_map_id
 from walkie_map_id import ALGORITHM, decode_pgm, make_map_id, map_digest
 
-from walkie_database.map_config import digest_map_files, parse_map_yaml
+from walkie_database.maps import digest_map_files, parse_map_yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "src" / "walkie_map_id.py"
@@ -389,7 +389,7 @@ def test_a_wheel_holds_the_module_beside_the_package(tmp_path):
     with zipfile.ZipFile(next(output.glob("*.whl"))) as wheel:
         names = set(wheel.namelist())
     assert "walkie_map_id.py" in names
-    assert "walkie_database/map_config.py" in names
+    assert "walkie_database/maps.py" in names
     assert "walkie_database/node.py" in names
     assert any(name.startswith("walkie_database/migrations/") for name in names)
 

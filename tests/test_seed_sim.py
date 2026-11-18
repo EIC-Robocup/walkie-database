@@ -22,8 +22,8 @@ from seed_helpers import (
 
 from walkie_database import seed_sim, seed_store
 from walkie_database.db import connect
+from walkie_database.errors import Refused
 from walkie_database.object_context import usable_surfaces
-from walkie_database.people import Refused
 
 WORLD = """\
 [rooms]

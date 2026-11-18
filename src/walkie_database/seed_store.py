@@ -2,7 +2,7 @@
 
 A seed holds what crosses from one test to the next, and nothing else. It has no
 movable objects, sessions, people, conversations, events, observations or request
-ledger (ADR-0023). This is not the sample house: ``walkie_database.seed`` writes
+ledger (ADR-0023). This is not the sample house: ``walkie_database.demo`` writes
 that, with made-up people and vectors, and nothing here reads it.
 
 Every path is an argument, and nothing has a default location::
@@ -48,8 +48,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from walkie_database.db import MEMORY, connect, transaction
+from walkie_database.errors import Refused
 from walkie_database.events import REMEMBER_EVENT
-from walkie_database.map_config import (
+from walkie_database.maps import (
     CLOCK_KINDS,
     FRAME_ID,
     MapFolder,
@@ -75,7 +76,7 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
-from walkie_database.people import Refused, unit_vector, vector_tables
+from walkie_database.vector_tables import unit_vector, vector_tables
 from walkie_database.store_lock import (
     StoreLock,
     StoreLocked,

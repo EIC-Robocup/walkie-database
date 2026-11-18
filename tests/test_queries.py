@@ -17,9 +17,9 @@ from query_helpers import (
 )
 
 from walkie_database.db import transaction
+from walkie_database.errors import Refused
 from walkie_database.geometry import FramePose
 from walkie_database.objects import tombstone_object
-from walkie_database.people import Refused
 from walkie_database.queries import (
     ANCHOR_HALF_LIFE_S,
     MOVABLE_HALF_LIFE_S,

@@ -8,6 +8,7 @@ import pytest
 from memory_helpers import MAP, STREAM, block_of_points, cloud, cloud_fields, detection, header_at, jpeg_bytes, observation
 from sensor_msgs.msg import CompressedImage, PointField
 
+from walkie_database.errors import Rejected
 from walkie_database.ingress import (
     MAX_CLOUD_POINTS,
     MAX_CROP_BYTES,
@@ -17,7 +18,6 @@ from walkie_database.ingress import (
     check_observation,
     jpeg_size,
 )
-from walkie_database.object_context import Rejected
 
 NOW = 1000.0
 MODELS = {"clip_vit_b16": 512}

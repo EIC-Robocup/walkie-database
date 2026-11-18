@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from walkie_database.db import connect, transaction
+from walkie_database.errors import Refused, WriteConflict
 from walkie_database.migrate import migrate
 from walkie_database.object_context import (
     INSIDE,
@@ -19,7 +20,6 @@ from walkie_database.object_context import (
     MAX_PAYLOAD_JSON,
     MAX_REQUEST_ID,
     ON,
-    WriteConflict,
     add_catalogue_item,
     add_event,
     add_object_event,
@@ -42,7 +42,6 @@ from walkie_database.object_context import (
     usable_surfaces,
 )
 from walkie_database.objects import tombstone_object
-from walkie_database.people import Refused
 
 KITCHEN = [[0, 0], [4, 0], [4, 3], [0, 3]]
 LIVING_ROOM = [[4, 0], [9, 0], [9, 3], [4, 3]]  # shares a wall with the kitchen

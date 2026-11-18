@@ -181,7 +181,7 @@ cmd = 'datasette serve data/*.db --load-extension "$CONDA_PREFIX/lib/sqlite-vec/
 description = "Browse every database in data/ read-only in a web browser, at http://127.0.0.1:8001"
 
 [tasks.db-seed]
-cmd = "python -m walkie_database.seed"
+cmd = "python -m walkie_database.demo"
 description = "Fill data/demo.db with a made-up sample house, people and conversation (the demo, not a store's seed)"
 
 [environments]

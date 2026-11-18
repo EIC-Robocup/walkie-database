@@ -32,7 +32,7 @@ from walkie_database_msgs.srv import FindObjects, RememberPerson, StartSession
 
 from walkie_database import seed_store
 from walkie_database.db import connect, transaction
-from walkie_database.map_config import MapGateError
+from walkie_database.maps import MapGateError
 from walkie_database.node import DatabaseNode
 from walkie_database.restore import restore
 from walkie_database.store_lock import StoreLock, StoreLocked, lock_path

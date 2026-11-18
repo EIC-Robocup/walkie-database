@@ -12,7 +12,7 @@ from seed_helpers import write_map_folder
 from sensor_msgs.msg import PointCloud2
 from test_object_memory import blob, embedding_near, unit
 from visualization_msgs.msg import Marker, MarkerArray
-from walkie_database.map_config import MapGateError
+from walkie_database.maps import MapGateError
 from walkie_database_msgs.msg import ModelVector, ObjectQuery, OperationStatus
 from walkie_database_msgs.srv import GetStoreStatus, SearchObjects
 

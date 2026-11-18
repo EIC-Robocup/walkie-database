@@ -45,9 +45,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from walkie_database.db import connect, transaction
-from walkie_database.map_config import CLOCK_KINDS, MapFolder, check_store, read_map_folder
+from walkie_database.errors import Refused
+from walkie_database.maps import CLOCK_KINDS, MapFolder, check_store, read_map_folder
 from walkie_database.migrate import load_migrations, schema_version
-from walkie_database.people import Refused
 from walkie_database.seed_store import COUNTERS, REFUSALS, check_seed_contents, read_counters
 from walkie_database.store_lock import (
     StoreLock,

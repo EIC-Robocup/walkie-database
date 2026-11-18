@@ -12,16 +12,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from walkie_database.db import transaction
+from walkie_database.errors import Refused, Rejected
 from walkie_database.geometry import FramePose, yaw_of
 from walkie_database.object_context import (
-    Rejected,
     add_event,
     current_object,
     find_write,
     record_write,
     room_at,
 )
-from walkie_database.people import Refused, open_session
+from walkie_database.people import open_session
 
 REMEMBER_EVENT = "remember_event"
 

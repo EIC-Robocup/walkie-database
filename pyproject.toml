@@ -43,9 +43,11 @@ as_packages = false
 source_modules = [
     "walkie_database",
     "walkie_database.db",
+    "walkie_database.demo",
+    "walkie_database.errors",
     "walkie_database.events",
     "walkie_database.geometry",
-    "walkie_database.map_config",
+    "walkie_database.maps",
     "walkie_database.migrate",
     "walkie_database.object_context",
     "walkie_database.object_memory",
@@ -55,10 +57,10 @@ source_modules = [
     "walkie_database.queries",
     "walkie_database.restore",
     "walkie_database.scene_furniture",
-    "walkie_database.seed",
     "walkie_database.seed_sim",
     "walkie_database.seed_store",
     "walkie_database.store_lock",
+    "walkie_database.vector_tables",
 ]
 # The ROS packages the package imports. tests/test_import_contracts.py fails when the
 # package imports one that is missing here.
@@ -96,22 +98,18 @@ forbidden_modules = [
     "walkie_database.migrate",
     "walkie_database.store_lock",
     "walkie_database.people",
+    "walkie_database.vector_tables",
     "walkie_database.objects",
     "walkie_database.object_context",
     "walkie_database.events",
     "walkie_database.queries",
     "walkie_database.object_memory_store",
-    "walkie_database.seed",
+    "walkie_database.demo",
     "walkie_database.seed_store",
     "walkie_database.seed_sim",
     "walkie_database.restore",
-    "walkie_database.map_config",
+    "walkie_database.maps",
 ]
-# ingress raises object_context's Rejected, so ingress, and object_intake and localize
-# through it, reach object_context -> objects and people -> db -> sqlite3 and
-# sqlite_vec. Only the exception class is used. The entry goes when Rejected moves out
-# of object_context, and import-linter fails while it matches no import.
-ignore_imports = ["walkie_database.ingress -> walkie_database.object_context"]
 
 [[tool.importlinter.contracts]]
 id = "no-models"

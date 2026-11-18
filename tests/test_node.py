@@ -13,7 +13,7 @@ from walkie_database_msgs.srv import (
     StartSession,
 )
 
-from walkie_database import seed
+from walkie_database import demo
 from walkie_database.db import connect
 from walkie_database.migrate import load_migrations, schema_version
 from walkie_database.node import DatabaseNode
@@ -52,7 +52,7 @@ def add_object(
     node: DatabaseNode,
     label: str,
     *,
-    map_id: str = seed.MAP_ID,
+    map_id: str = demo.MAP_ID,
     x: float = 1.0,
     n_detections: int = 1,
     last_seen: float = 0.0,
@@ -82,17 +82,17 @@ def add_old_map_cup(node: DatabaseNode) -> None:
 
 
 def test_find_objects_searches_only_the_nodes_map(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     add_old_map_cup(node)
 
     response = find(node, "cup")
 
     assert len(response.objects) == 2
-    assert {o.map_id for o in response.objects} == {seed.MAP_ID}
+    assert {o.map_id for o in response.objects} == {demo.MAP_ID}
 
 
 def test_find_objects_searches_the_map_the_request_names(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     add_old_map_cup(node)
 
     response = find(node, "cup", map_id="old-venue")
@@ -101,7 +101,7 @@ def test_find_objects_searches_the_map_the_request_names(node):
 
 
 def test_find_objects_follows_a_map_id_set_while_the_node_runs(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     add_old_map_cup(node)
 
     [result] = node.set_parameters([Parameter("map_id", value="old-venue")])
@@ -125,7 +125,7 @@ def test_find_objects_fails_without_a_map(ros, tmp_path):
 
 
 def test_find_objects_fails_for_a_map_the_database_does_not_have(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
 
     from_request = find(node, "cup", map_id="no-such-map")
     node.set_parameters([Parameter("map_id", value="arena-typo")])
@@ -138,7 +138,7 @@ def test_find_objects_fails_for_a_map_the_database_does_not_have(node):
 
 
 def test_find_objects_returns_matches_newest_first(node):
-    seed.seed(node.conn, now=1_000_000.0)
+    demo.seed(node.conn, now=1_000_000.0)
 
     response = find(node, "CUP")
 
@@ -151,7 +151,7 @@ def test_find_objects_returns_matches_newest_first(node):
     ]
     mug = response.objects[0]
     assert (mug.label, mug.room, mug.map_id, mug.frame_id) == (
-        "cup", "kitchen", seed.MAP_ID, "map"
+        "cup", "kitchen", demo.MAP_ID, "map"
     )
     assert (mug.position.x, mug.position.y, mug.position.z) == (3.6, 0.4, 0.95)
     # The seed turns the mug 0.6 rad about the vertical axis.
@@ -165,14 +165,14 @@ def test_find_objects_returns_matches_newest_first(node):
 
 
 def test_find_objects_with_an_empty_label_returns_every_object_up_to_the_limit(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
 
     assert len(find(node, "").objects) == 10
     assert len(find(node, "", max_results=3).objects) == 3
 
 
 def test_find_objects_returns_at_most_100_objects_and_says_when_it_left_some_out(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     for i in range(150):
         add_object(node, "box", last_seen=float(i))
 
@@ -186,7 +186,7 @@ def test_find_objects_returns_at_most_100_objects_and_says_when_it_left_some_out
 
 
 def test_find_objects_finds_nothing_for_an_unknown_label(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
 
     response = find(node, "unicorn")
 
@@ -195,7 +195,7 @@ def test_find_objects_finds_nothing_for_an_unknown_label(node):
 
 
 def test_find_objects_converts_last_seen_to_a_valid_time(node):
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     add_object(node, "stamp", last_seen=1.9999999999)
     add_object(node, "stamp", last_seen=-0.5)
 
@@ -219,7 +219,7 @@ def test_find_objects_converts_last_seen_to_a_valid_time(node):
 def test_find_objects_fails_for_a_value_its_message_cannot_hold(node, column, value):
     # Sent as is, such a value fails only when rclpy serializes the response,
     # and that stops the node.
-    seed.seed(node.conn)
+    demo.seed(node.conn)
     add_object(node, "clock", **{column: value})
 
     response = find(node, "clock")

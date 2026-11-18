@@ -61,13 +61,13 @@ def node(ros, tmp_path):
     # package is not built.
     from rclpy.parameter import Parameter
 
-    from walkie_database import seed
+    from walkie_database import demo
     from walkie_database.node import DatabaseNode
 
     node = DatabaseNode(
         parameter_overrides=[
             Parameter("db_path", value=str(tmp_path / "walkie.db")),
-            Parameter("map_id", value=seed.MAP_ID),
+            Parameter("map_id", value=demo.MAP_ID),
         ]
     )
     yield node

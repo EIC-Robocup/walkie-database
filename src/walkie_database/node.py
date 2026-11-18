@@ -133,6 +133,7 @@ from walkie_vision_msgs.msg import ObjectDetectionArray
 
 from walkie_database import object_memory_store, people
 from walkie_database.db import connect, transaction
+from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.events import NewEvent
 from walkie_database.geometry import FramePose
 from walkie_database.ingress import ObservationSlot, check_observation
@@ -147,7 +148,7 @@ from walkie_database.object_memory import (
     MergeConfig,
     ObjectMemory,
 )
-from walkie_database.map_config import (
+from walkie_database.maps import (
     ROS_SIM,
     WALL,
     MapFolder,
@@ -156,7 +157,6 @@ from walkie_database.map_config import (
     read_map_folder,
 )
 from walkie_database.migrate import migrate
-from walkie_database.object_context import Rejected, WriteConflict
 from walkie_database.objects import OBJECT
 from walkie_database.queries import DEFAULT_THING_COSINE, ObjectRepository
 from walkie_database.results import (
@@ -172,6 +172,7 @@ from walkie_database.results import (
 )
 from walkie_database.results import to_time as _time
 from walkie_database.store_lock import StoreLock, StoreLocked
+from walkie_database.vector_tables import VectorTables, vector_tables
 
 # max_results of FindObjects and MatchPeople when the caller sends 0, and the
 # most it may ask for. The node runs one callback at a time, so a search must
@@ -253,7 +254,7 @@ def _status_handler(verb: str):
                 return _answer(response, "CONFLICT", str(e))
             except Rejected as e:
                 return _answer(response, e.code, str(e))
-            except people.Refused as e:
+            except Refused as e:
                 return _answer(response, "INVALID", str(e))
             except (sqlite3.Error, ValueError) as e:
                 self.get_logger().error(f"{method.__name__} failed: {e}")
@@ -345,7 +346,7 @@ class DatabaseNode(Node):
             count = people.count_people(self.conn, session["id"])
             self.get_logger().info(f"Session {session['id']} is open, with {_people(count)}.")
         for kind in people.KINDS:
-            for table in people.vector_tables(self.conn, kind).unreadable:
+            for table in vector_tables(self.conn, kind).unreadable:
                 self.get_logger().warning(
                     f"The node cannot read the length of the embedding column of "
                     f"{table}, so it refuses vectors of that model."
@@ -463,7 +464,7 @@ class DatabaseNode(Node):
             saved = object_memory_store.save(
                 self.conn, self._memory, self._maintenance, map_id=self._map_id_parameter()
             )
-        except (sqlite3.Error, ValueError, people.Refused) as e:
+        except (sqlite3.Error, ValueError, Refused) as e:
             self.get_logger().error(
                 f"Could not save the object memory, and will try again: {e}",
                 throttle_duration_sec=_REJECTED_LOG_PERIOD_S,
@@ -530,7 +531,7 @@ class DatabaseNode(Node):
             "SELECT frame_id FROM map WHERE id = ?", (self._map_id_parameter(),)
         ).fetchone()
         self._map_frame = row["frame_id"]
-        self._object_models = dict(people.vector_tables(self.conn, OBJECT).lengths)
+        self._object_models = dict(vector_tables(self.conn, OBJECT).lengths)
         self._observations = ObservationSlot(self._object_models, self._map_frame)
         self._frames = FrameSource(self.get_clock())
         self.create_subscription(
@@ -845,7 +846,7 @@ class DatabaseNode(Node):
                 self.conn, request.label, request.resume, self._now()
             )
             started_at = _time(started.started_at, f"session {started.id} has started_at")
-            models = {kind: people.vector_tables(self.conn, kind) for kind in people.KINDS}
+            models = {kind: vector_tables(self.conn, kind) for kind in people.KINDS}
         except (sqlite3.Error, ValueError) as e:
             return self._failed(response, "start_session", "start a session", e)
         response.success = True
@@ -903,7 +904,7 @@ class DatabaseNode(Node):
                 [(v.model, v.embedding) for v in request.appearances],
                 self._now(),
             )
-        except people.Refused as e:
+        except Refused as e:
             return self._refused(response, "remember_person", e)
         except (sqlite3.Error, ValueError) as e:
             return self._failed(response, "remember_person", "remember the person", e)
@@ -958,7 +959,7 @@ class DatabaseNode(Node):
                 PersonMatches(people=[_person_match(row) for row in rows])
                 for rows in matched.results
             ]
-        except people.Refused as e:
+        except Refused as e:
             return self._refused(response, service, e)
         except (sqlite3.Error, ValueError) as e:
             return self._failed(response, service, verb, e)
@@ -976,7 +977,7 @@ class DatabaseNode(Node):
             )
         return response
 
-    def _refused(self, response, service: str, e: people.Refused):
+    def _refused(self, response, service: str, e: Refused):
         # A caller or configuration bug, such as a model with no table.
         self.get_logger().warning(f"{service} refused: {e}")
         response.success = False
@@ -1058,7 +1059,7 @@ def _person_match(row: sqlite3.Row) -> PersonMatch:
     )
 
 
-def _model_infos(tables: people.VectorTables) -> list[ModelInfo]:
+def _model_infos(tables: VectorTables) -> list[ModelInfo]:
     return [
         ModelInfo(model=model, length=length) for model, length in sorted(tables.lengths.items())
     ]

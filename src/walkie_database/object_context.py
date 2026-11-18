@@ -15,8 +15,8 @@ import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
+from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.objects import MAX_LINK_HOPS, require_transaction
-from walkie_database.people import Refused
 
 ON, INSIDE = "on", "inside"
 PREDICATES = (ON, INSIDE)
@@ -35,18 +35,6 @@ MAX_JSON_DEPTH = 8
 
 # What makes an anchor something an object can stand on or be inside.
 _USABLE_ANCHOR = "a.layer = 'anchor' AND a.geometry_valid = 1 AND a.state NOT IN ('discarded', 'merged')"
-
-
-class WriteConflict(Refused):
-    """A request id came back with a different operation or payload."""
-
-
-class Rejected(Refused):
-    """A refusal with its own OperationStatus code, named as text, such as NOT_FOUND."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
 
 
 @contextmanager

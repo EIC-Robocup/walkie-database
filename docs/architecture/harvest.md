@@ -403,7 +403,7 @@ Two producers are planned:
   with noise and dropout. It stands in for walkie-vision with the same
   message types. To be merged, its detections need points in a TF frame,
   stamped, and embeddings from the model the node indexes. Label-clustered
-  random vectors, as in `seed.py`, would let merging by meaning work, but
+  random vectors, as in `demo.py`, would let merging by meaning work, but
   would say nothing about real embedding quality (an idea, not checked).
 
 The clock is settled. The node runs with `use_sim_time`, the store's `clock_kind` is
