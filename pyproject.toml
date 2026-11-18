@@ -125,6 +125,30 @@ type = "forbidden"
 source_modules = ["walkie_database"]
 forbidden_modules = ["torch", "torchvision", "transformers", "open_clip", "ultralytics"]
 
+# Each layer imports only the layers below it, never one above. Top first: the node;
+# the ROS adapters, the seed tools and the sample house; the queries and the object
+# memory; the task's log; people, objects and the scene; the vector tables and the map
+# folder; the store's plumbing; the refusals and the geometry. Modules joined by "|"
+# import nothing from each other. Those joined by ":" may import each other: the scene
+# imports objects. A layer named here covers every module of its subpackage, and a
+# chain through other modules counts as an import. tests/test_import_contracts.py fails
+# when a module or subpackage at the package top is not named in exactly one layer.
+[[tool.importlinter.contracts]]
+id = "layers-point-down"
+name = "Each layer imports only the layers below it"
+type = "layers"
+containers = ["walkie_database"]
+layers = [
+    "node",
+    "ros | seeds | demo",
+    "queries | object_memory",
+    "events",
+    "people : objects : scene",
+    "vector_tables | maps",
+    "store",
+    "errors | geometry",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # ROS 2 ships pytest plugins (launch_testing, etc.) that are not needed here.

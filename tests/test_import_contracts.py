@@ -8,6 +8,7 @@ point at another checkout, so the first test pins it to this tree.
 
 import ast
 import importlib.util
+import re
 import tomllib
 from pathlib import Path
 
@@ -61,6 +62,21 @@ def test_the_ros_contract_names_every_module_but_the_adapters():
         if module.removeprefix("walkie_database.") not in ROS_ADAPTERS
     }
     assert set(contract("ros-stays-in-the-adapters")["source_modules"]) == modules | {"walkie_database"}
+
+
+def test_the_layers_contract_names_every_top_level_module_once():
+    # A layer covers its subpackage's modules, so the contract names only the modules and
+    # subpackages at the package top. One left out would be in no layer, free to import
+    # anything; the package's own __init__ is not a layer.
+    graph = grimp.build_graph("walkie_database", cache_dir=None)
+    top_level = {module.removeprefix("walkie_database.") for module in graph.find_children("walkie_database")}
+    layers_contract = contract("layers-point-down")
+    named = [name.strip() for layer in layers_contract["layers"] for name in re.split(r"[|:]", layer)]
+    assert layers_contract["containers"] == ["walkie_database"]
+    # Two checks, so that each failure names the module at fault.
+    repeated = sorted({name for name in named if named.count(name) > 1})
+    assert not repeated, f"named in more than one layer: {repeated}"
+    assert set(named) == top_level
 
 
 def test_the_ros_contract_forbids_every_ros_package_the_code_imports():

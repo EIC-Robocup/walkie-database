@@ -112,3 +112,15 @@ pixi run db-browse
 | `tests/`                            | Tests for the connection, migrations, schema, node, people, sample data, interfaces, the cross-repository contract, map identity, seeds, restore and the map gate |
 | `data/`                             | The database files. Not in Git.                           |
 | `docs/`                             | The documentation site (MkDocs)                           |
+
+## Import rules
+
+`[tool.importlinter]` in `pyproject.toml` holds the package's import rules, and
+`pixi run test` checks them (`tests/test_import_contracts.py`).
+
+| Rule                                         | What it means                                              |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Only the node and the ROS adapters touch ROS | Only `node.py` and `ros/` import `rclpy` or a message package |
+| The code that handles topics runs no SQL     | `ros/vision_input.py`, `ros/frames.py`, `ros/markers.py` and `object_memory/fusion.py` import no SQL module |
+| The database loads no model                  | Nothing imports `torch`, `transformers` or another model library |
+| Each layer imports only the layers below it  | Top first: `node`; `ros`, `seeds`, `demo`; `queries`, `object_memory`; `events`; `people`, `objects`, `scene`; `vector_tables`, `maps`; `store`; `errors`, `geometry`. Modules that share a layer import nothing from each other, except `people`, `objects` and `scene`, which may (`scene` imports `objects`) |
