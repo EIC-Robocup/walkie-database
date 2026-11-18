@@ -1,7 +1,7 @@
 # ADR-0024: Check the vision and database pair locally, each side in its own environment
 
 <!-- --8<-- [start:body] -->
-**Status:** Proposed · **Date:** 2026-11-05
+**Status:** Superseded by [ADR-0030](/architecture/decisions/0030-retire-the-local-pair-gate.md) · **Date:** 2026-11-05
 
 **Context**
 
@@ -77,6 +77,6 @@ We considered:
   rebuild against the same commits and run their own checks.
 - Remote CI does not run the gate yet.
 
-**See also:** [Setup step 14](/setup/14-pair-check.md),
+**See also:** Setup step 14,
 [Checking the pair](/architecture/database.md#checking-the-pair)
 <!-- --8<-- [end:body] -->

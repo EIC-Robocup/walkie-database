@@ -57,11 +57,14 @@ The tests use throwaway databases and need no robot. They run on Fast DDS,
 so they need no Zenoh router either. All tests should pass. If you skipped
 the import or the build, they stop at once and tell you what to run.
 
-!!! tip "Changing a message type? Check the pair too"
+!!! tip "Changing a message type? Check the other repositories too"
     A change to a type here, or in walkie-vision, can pass each repository's tests
-    and still break the two together. Before you push one, commit both sides, pin the
-    vision commit, and run the local pair gate:
-    [Check the pair locally before pushing](setup/14-pair-check.md).
+    and still break the two together. `tests/test_interfaces.py` pins every type hash,
+    and `tests/test_cross_repo_contract.py` pins the names and values other
+    repositories depend on. Change a pin only with a deliberate contract change, and
+    pin a new walkie-vision commit in `ros2_ws.repos`, then run
+    `pixi run import-interfaces` and `pixi run build-msgs` before the tests
+    ([Checking the pair](architecture/database.md#checking-the-pair)).
 
 ## 4. Run the database node
 

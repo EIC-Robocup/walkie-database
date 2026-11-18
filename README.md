@@ -97,6 +97,6 @@ pixi run db-browse
 | `tools/import_interfaces.py`        | Clones that commit into `ros2_ws/src/walkie-vision`, which Git ignores |
 | `scripts/activate.sh`               | Adds the `build-msgs` output to every `pixi run`          |
 | `datasette-plugins/`                | Datasette plugins for `db-browse`                         |
-| `tests/`                            | Tests for the connection, migrations, schema, node, people, sample data, interfaces, map identity, seeds, restore and the map gate |
+| `tests/`                            | Tests for the connection, migrations, schema, node, people, sample data, interfaces, the cross-repository contract, map identity, seeds, restore and the map gate |
 | `data/`                             | The database files. Not in Git.                           |
 | `docs/`                             | The documentation site (MkDocs)                           |
