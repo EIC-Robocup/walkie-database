@@ -78,40 +78,62 @@ pixi run db-browse
 
 ## Repository layout
 
+The package is grouped by concept
+([ADR-0031](docs/architecture/decisions/0031-package-layout.md)). Paths in the first
+group are under `src/walkie_database/`. "Where do I..." in
+[The Database](docs/architecture/database.md#where-do-i) says where to start for a
+common change.
+
+| Path                         | What it holds                                                    |
+| ---------------------------- | ---------------------------------------------------------------- |
+| `node.py`                    | The ROS 2 node that owns the database. `python -m walkie_database.node` starts it |
+| `errors.py`                  | The refusals a caller may show: `Refused`, `WriteConflict`, `Rejected` |
+| `geometry.py`                | Rotations by a unit quaternion, and `FramePose` for distances in a reference frame |
+| `vector_tables.py`           | Finds each model's vector table in the schema, and scales a vector to length 1 |
+| `maps.py`                    | Reads a map folder for its digest, and checks a store against it (the map gate) |
+| `people.py`                  | The SQL behind the people and session services                   |
+| `objects.py`                 | Object ids, new object rows, tombstones and object vectors       |
+| `scene.py`                   | Rooms, surfaces, the catalogue and relations                     |
+| `events.py`                  | The task's event log                                             |
+| `queries.py`                 | `ObjectRepository`, the object reads behind the node's query services |
+| `demo.py`                    | The made-up sample house that `db-seed` writes                   |
+| `store/`                     | The store's plumbing                                             |
+| `store/connection.py`        | Opens the file with the same settings every time, and runs transactions |
+| `store/migrate.py`           | Applies the schema migrations                                    |
+| `store/migrations/`          | The schema, as numbered SQL files. A change is a new file        |
+| `store/lock.py`              | The store's exclusive lock and its atomic replacement            |
+| `store/ledger.py`            | Records the outcome of each write that carries a `request_id`, so a retry gets it back |
+| `seeds/`                     | What a store starts with                                         |
+| `seeds/build.py`             | Builds a store's seed from reviewed files (`db-seed-store`)      |
+| `seeds/sim.py`               | Adapts a sim world's files into `seeds.build` (`db-seed-sim`)    |
+| `seeds/mujoco_furniture.py`  | Measures a sim world's furniture from its MuJoCo scene, as seed anchors |
+| `seeds/restore.py`           | Resets a stopped store to a seed (`db-restore`)                  |
+| `ros/`                       | The ROS adapters. Only they and `node.py` import ROS             |
+| `ros/messages.py`            | Turns the store's records into service messages, and refuses a value a field cannot hold |
+| `ros/vision_input.py`        | Checks a detection array from vision, and moves its detections into the map frame |
+| `ros/frames.py`              | The TF thread, and the centroids that `localize_objects` answers |
+| `ros/markers.py`             | The object memory's markers and point cloud                      |
+| `object_memory/`             | Detections to remembered objects                                 |
+| `object_memory/fusion.py`    | Merges detections into objects in RAM, with no ROS and no SQL    |
+| `object_memory/persistence.py` | Saves the objects, their top surfaces and `on` relations, and loads them at start |
+
 | Path                                | What it holds                                             |
 | ----------------------------------- | --------------------------------------------------------- |
-| `src/walkie_database/node.py`       | The ROS 2 node that owns the database                     |
-| `src/walkie_database/ros/messages.py` | Turns the store's records into service messages, and refuses a value a field cannot hold |
-| `src/walkie_database/ros/vision_input.py` | Checks a detection array from vision, and moves its detections into the map frame |
-| `src/walkie_database/ros/frames.py` | The TF thread, and the centroids that `localize_objects` answers |
-| `src/walkie_database/ros/markers.py` | The object memory's markers and point cloud               |
-| `src/walkie_database/object_memory/fusion.py` | The object memory: merges detections into objects in RAM, with no ROS and no SQL |
-| `src/walkie_database/object_memory/persistence.py` | Saves the object memory's objects, surfaces and `on` relations, and loads them at start |
-| `src/walkie_database/people.py`     | The SQL behind the people and session services            |
-| `src/walkie_database/vector_tables.py` | Finds each model's vector table, and scales a vector to length 1 |
-| `src/walkie_database/errors.py`     | The refusals a caller may show                            |
-| `src/walkie_database/store/connection.py` | Opens the file with the same settings every time    |
-| `src/walkie_database/store/migrate.py` | Applies the schema migrations                          |
-| `src/walkie_database/store/migrations/` | The schema, as numbered SQL files                     |
-| `src/walkie_database/store/ledger.py` | Records the outcome of each write that carries a `request_id`, so a retry gets it back |
-| `src/walkie_database/store/lock.py` | The store's exclusive lock and its atomic replacement     |
-| `src/walkie_database/scene.py`      | Rooms, surfaces, the catalogue and relations              |
-| `src/walkie_database/events.py`     | The task's event log                                      |
-| `src/walkie_database/demo.py`       | The sample data that `db-seed` writes                     |
-| `src/walkie_database/maps.py`       | Reads a map folder for its digest, and checks a store against it (the map gate) |
-| `src/walkie_database/seeds/build.py` | Builds a store's seed from reviewed files                |
-| `src/walkie_database/seeds/sim.py`  | Adapts a sim world's files into `seeds.build`             |
-| `src/walkie_database/seeds/mujoco_furniture.py` | Measures a sim world's furniture from its MuJoCo scene, as seed anchors |
-| `src/walkie_database/seeds/restore.py` | Resets a stopped store to a seed                       |
-| `src/walkie_map_id.py`              | The canonical map digest. Other repositories use this exact file |
+| `src/walkie_map_id.py`              | The canonical map digest, standard library only. Other repositories use this exact file |
 | `ros2_ws/src/walkie_database_msgs/` | The node's messages and services, built by `build-msgs`   |
 | `ros2_ws.repos`                     | The walkie-vision commit whose messages this repository nests |
+| `tools/`                            | Tools that run outside the node                           |
 | `tools/import_interfaces.py`        | Clones that commit into `ros2_ws/src/walkie-vision`, which Git ignores |
+| `tools/replay_memory.py`            | Replays a recorded detection topic through the object memory offline, and scores it (`memory-replay`) |
 | `scripts/activate.sh`               | Adds the `build-msgs` output to every `pixi run`          |
 | `datasette-plugins/`                | Datasette plugins for `db-browse`                         |
-| `tests/`                            | Tests for the connection, migrations, schema, node, people, sample data, interfaces, the cross-repository contract, map identity, seeds, restore and the map gate |
+| `tests/`                            | The tests. A file named after a module is named after its home, with the subpackage as prefix, as `test_seeds_build.py` |
 | `data/`                             | The database files. Not in Git.                           |
-| `docs/`                             | The documentation site (MkDocs)                           |
+| `docs/`                             | The documentation site (MkDocs), with the decisions in `docs/architecture/decisions/` |
+
+`scripts/` sets things up or starts them, `tools/` is offline analysis, and an
+evaluation is a scored run. This repository's one evaluation is
+`tools/replay_memory.py`, which scores a replay offline, so it lives in `tools/`.
 
 ## Import rules
 

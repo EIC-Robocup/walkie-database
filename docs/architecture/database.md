@@ -68,6 +68,10 @@ them by meaning, by position and by words.
 - **The pair is checked from this repository's side.** The tests pin every type
   hash, and the names and values other repositories depend on, against the pinned
   walkie-vision clone ([Checking the pair](#checking-the-pair)).
+- **Folders name the concepts.** The store's plumbing is in `store/`, the seed tools
+  in `seeds/`, the ROS adapters in `ros/` and the object memory in `object_memory/`.
+  Import rules in `pyproject.toml` keep ROS in the adapters and SQL off the topic side
+  ([ADR-0031](decisions/0031-package-layout.md), [Where do I...](#where-do-i)).
 
 ## The parts
 
@@ -1451,6 +1455,63 @@ CLIP latency and the 5 Hz stream. A registered RGB-D recording must measure mask
 depth alignment and point error. The robot must measure TF, calibration, localizer
 accuracy and query latency under load. No fake test stands in for these.
 
+## Where do I...
+
+The package is grouped by concept
+([ADR-0031](decisions/0031-package-layout.md)), and the "Repository layout" table in
+`README.md` gives each module one row. Paths here are under `src/walkie_database/`.
+
+**Accept a new embedding model?** Nothing here loads a model. Callers compute the
+vectors and send them ([ADR-0006](decisions/0006-callers-send-vectors.md)). Add a
+migration that creates a `vec0` table named `<kind>_<model>`, such as
+`object_clip_vit_b16` or `face_arcface_w600k_r50`, with the columns of the other
+tables of its kind ([ADR-0007](decisions/0007-sqlite-vec-one-table-per-model.md)).
+The same migration adds the new table to the triggers that keep its kind's vectors
+in step with their rows, by dropping and recreating them:
+`object_delete`, `object_room_update` and `object_state_layer_update` for objects,
+`face_delete` for faces, `appearance_delete` for appearances, `room_delete` for
+rooms. Without them the new table's rows keep stale metadata and outlive a deleted
+row. `store/migrations/0005_object_vector_filters.sql` is the pattern.
+`vector_tables.py` finds the models in the schema on every call, so no Python
+changes. An object model also gets a read-only `thing_cosine.<model>` node
+parameter, 0.25 by default. The node reads the object models once at start in memory
+mode, so restart it.
+
+**Change the schema?** Add the next numbered file in `store/migrations/`, today
+`0008_<short_name>.sql`. `store/migrate.py` applies it and sets `PRAGMA user_version`.
+Never edit a shipped migration
+([ADR-0009](decisions/0009-sql-migrations-user-version.md)).
+
+**Follow a detection to a remembered object?** `ros/vision_input.py` checks each
+array (`check_observation`), keeps the newest in `ObservationSlot`, and moves its
+detections into the map frame (`map_detections`). `node.py` hands them to
+`ObjectMemory.add` in `object_memory/fusion.py`, which matches and merges them into
+tracks in RAM. On the node's timer, `save` in `object_memory/persistence.py` writes the
+confirmed tracks to the `object` rows ([Object Memory](object-memory.md)).
+
+**Find the rule that puts a cup "on" a table?** `_write_relations` in
+`object_memory/persistence.py`, at save time: a movable object is on the usable
+surface whose height is nearest its bottom, when its bottom is from 6 cm below that
+surface to 10 cm above it and its center is inside the surface's outline
+(`ON_BELOW_M`, `ON_ABOVE_M`). `scene.py` only stores and reads relations
+(`set_relation`, `usable_surfaces`). It infers none.
+
+**Add a read the agent can call?** Four places, in this order: a method on
+`ObjectRepository` in `queries.py`; a `.srv` in
+`ros2_ws/src/walkie_database_msgs/srv/`, listed in that package's `CMakeLists.txt`
+and pinned in `tests/test_interfaces.py`; a handler in `node.py`, registered with
+`create_service` and wrapped in `_status_handler`; and the conversion from the
+record to the message in `ros/messages.py`.
+
+**Seed a store?** `seeds/`. `pixi run db-seed-store` runs `seeds/build.py` on
+reviewed room, anchor and catalogue files. `pixi run db-seed-sim` runs `seeds/sim.py`
+on a sim world's files. Given `--scene` and `--furniture`, it measures the anchors with
+`seeds/mujoco_furniture.py`.
+`pixi run db-restore` runs `seeds/restore.py` to reset a stopped store to a seed
+([Seeds, restore and the map gate](#seeds-restore-and-the-map-gate)).
+`pixi run db-seed` is not a seed: `demo.py` writes a made-up house to
+`data/demo.db`.
+
 ## What lives where
 
 | What                              | Where                                       | In Git |
@@ -1580,3 +1641,7 @@ The sim harvest decision, ADR-0016, is on the
 ??? success "ADR-0030: Retire the local pair gate, and pin the contract in this repository's tests · Accepted"
 
     --8<-- "architecture/decisions/0030-retire-the-local-pair-gate.md:body"
+
+??? success "ADR-0031: Lay out the package by concept, and check its import rules · Accepted"
+
+    --8<-- "architecture/decisions/0031-package-layout.md:body"
