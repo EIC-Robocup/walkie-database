@@ -144,7 +144,7 @@ def seed_argv(
     clock_kind: str = "wall",
     extra: tuple[str, ...] = (),
 ) -> list[str]:
-    """Write the three input files, and return seed_store's arguments."""
+    """Write the three input files, and return seeds.build's arguments."""
     map_id = map_id_of(folder)
     inputs = directory / "inputs"
     return [

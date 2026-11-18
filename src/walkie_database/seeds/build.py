@@ -7,7 +7,7 @@ that, with made-up people and vectors, and nothing here reads it.
 
 Every path is an argument, and nothing has a default location::
 
-    python -m walkie_database.seed_store --map-folder PATH --arena NAME \\
+    python -m walkie_database.seeds.build --map-folder PATH --arena NAME \\
         --date YYYY-MM-DD --rooms PATH --anchors PATH --catalogue PATH \\
         --clock-kind wall|ros_sim --output PATH [--previous-seed PATH] \\
         [--id-floor N] [--replace]
@@ -756,7 +756,7 @@ def _id_floor_argument(text: str) -> int:
 
 
 def add_seed_arguments(parser: argparse.ArgumentParser) -> None:
-    """The map, identity and output arguments that seed_store and seed_sim share."""
+    """The map, identity and output arguments that seeds.build and seeds.sim share."""
     parser.add_argument("--map-folder", required=True, help="the folder with map.yaml and its image")
     parser.add_argument("--arena", required=True, help="the arena name in the map ID")
     parser.add_argument("--date", required=True, help="the map's date, YYYY-MM-DD")
@@ -780,7 +780,7 @@ def report(summary: SeedSummary) -> None:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m walkie_database.seed_store",
+        prog="python -m walkie_database.seeds.build",
         description="Build a seed from reviewed room, anchor and catalogue files.",
     )
     add_seed_arguments(parser)

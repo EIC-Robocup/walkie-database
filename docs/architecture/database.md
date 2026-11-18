@@ -1469,8 +1469,8 @@ accuracy and query latency under load. No fake test stands in for these.
 | Retried writes                    | `src/walkie_database/store/ledger.py`       | Yes    |
 | The map identity helper           | `src/walkie_map_id.py`                      | Yes    |
 | The map folder and the gate       | `src/walkie_database/maps.py`               | Yes    |
-| The seed tools                    | `src/walkie_database/seed_store.py`, `seed_sim.py` | Yes |
-| The restore tool                  | `src/walkie_database/restore.py`            | Yes    |
+| The seed tools                    | `src/walkie_database/seeds/build.py`, `sim.py`, `mujoco_furniture.py` | Yes |
+| The restore tool                  | `src/walkie_database/seeds/restore.py`      | Yes    |
 | The lock and the atomic install   | `src/walkie_database/store/lock.py`         | Yes    |
 | The node's messages and services  | `ros2_ws/src/walkie_database_msgs/`         | Yes    |
 | The walkie-vision commit they nest | `ros2_ws.repos`                            | Yes    |

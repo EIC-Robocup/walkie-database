@@ -2,9 +2,9 @@
 
 This only adapts the inputs. It normalizes the rooms into the rooms document, prints
 that document, and passes it to the same checks and builder as
-``walkie_database.seed_store``::
+``walkie_database.seeds.build``::
 
-    python -m walkie_database.seed_sim --map-folder PATH --arena NAME \\
+    python -m walkie_database.seeds.sim --map-folder PATH --arena NAME \\
         --date YYYY-MM-DD --clock-kind wall|ros_sim --output PATH \\
         --world-source PATH --locations PATH --room-names PATH \\
         [--anchors PATH | --scene PATH --furniture PATH] [--catalogue PATH] \\
@@ -22,7 +22,7 @@ Each input gives one thing:
   name, because the agent's places and the rooms share that name.
 * ``--scene`` and ``--furniture`` give the anchors, measured from the world's
   MuJoCo scene for the bodies the furniture file names
-  (``walkie_database.scene_furniture``). ``--anchors`` gives them from a file
+  (``walkie_database.seeds.mujoco_furniture``). ``--anchors`` gives them from a file
   instead. With neither, the seed has no anchors.
 
 A missing name or location is an error, and no coordinate has a fallback. A
@@ -41,8 +41,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from walkie_database.errors import Refused
-from walkie_database.scene_furniture import furniture_anchors, read_scene
-from walkie_database.seed_store import (
+from walkie_database.seeds.build import (
     REFUSALS,
     SCHEMA_VERSION,
     add_seed_arguments,
@@ -54,6 +53,7 @@ from walkie_database.seed_store import (
     report,
     write_seed,
 )
+from walkie_database.seeds.mujoco_furniture import furniture_anchors, read_scene
 
 
 def _read_toml(path: str | Path, what: str) -> dict[str, object]:
@@ -120,7 +120,7 @@ def normalize_rooms(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m walkie_database.seed_sim",
+        prog="python -m walkie_database.seeds.sim",
         description="Build a seed from a sim world's authoring file and a locations file.",
     )
     add_seed_arguments(parser)

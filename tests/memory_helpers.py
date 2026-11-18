@@ -18,9 +18,9 @@ from seed_helpers import map_id_of, seed_argv
 from std_msgs.msg import Header
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
-from walkie_database import seed_store
 from walkie_database.node import DatabaseNode
-from walkie_database.restore import restore
+from walkie_database.seeds import build
+from walkie_database.seeds.restore import restore
 
 CAMERA = "head_camera_optical"
 MAP = "map"
@@ -33,7 +33,7 @@ def memory_store(
     """A restored store, as a node finds it. Returns its path."""
     seed = tmp_path / "seeds" / f"{clock_kind}.db"
     argv = seed_argv(tmp_path, folder, seed, clock_kind=clock_kind, anchors=anchors, catalogue=catalogue)
-    assert seed_store.main(argv) == 0
+    assert build.main(argv) == 0
     db = tmp_path / "run" / "walkie.db"
     db.parent.mkdir(exist_ok=True)
     restore(seed, db, folder, clock_kind)

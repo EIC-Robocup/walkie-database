@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from walkie_database.errors import Refused
-from walkie_database.seed_store import SCHEMA_VERSION, _contains, _items, _key, _text, check_fields
+from walkie_database.seeds.build import SCHEMA_VERSION, _contains, _items, _key, _text, check_fields
 
 MAX_BOARD_THICKNESS = 0.12  # metres
 MIN_BOARD_AREA = 0.05  # square metres

@@ -30,10 +30,10 @@ from seed_helpers import (
 from walkie_database_msgs.msg import ModelVector
 from walkie_database_msgs.srv import FindObjects, RememberPerson, StartSession
 
-from walkie_database import seed_store
 from walkie_database.maps import MapGateError
 from walkie_database.node import DatabaseNode
-from walkie_database.restore import restore
+from walkie_database.seeds import build
+from walkie_database.seeds.restore import restore
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.lock import StoreLock, StoreLocked, lock_path
 
@@ -51,7 +51,7 @@ def make_store(tmp_path, folder, clock_kind="wall", *, anchors=None, name="run/w
     seed = tmp_path / "seeds" / f"{clock_kind}-{folder.name}.db"
     if not seed.exists():
         argv = seed_argv(tmp_path, folder, seed, clock_kind=clock_kind, anchors=anchors)
-        assert seed_store.main(argv) == 0
+        assert build.main(argv) == 0
     db = tmp_path / name
     db.parent.mkdir(exist_ok=True)
     restore(seed, db, folder, clock_kind)
@@ -324,7 +324,7 @@ def test_the_tools_refuse_while_a_node_runs(ros, tmp_path, folder, capsys):
         with pytest.raises(StoreLocked):
             restore(before_seed, db, folder, "wall")
         argv = seed_argv(tmp_path, folder, db, extra=("--replace", "--previous-seed", str(before_seed)))
-        assert seed_store.main(argv) == 1
+        assert build.main(argv) == 1
         assert "in use" in capsys.readouterr().err
     finally:
         node.destroy_node()
@@ -487,13 +487,13 @@ def test_a_later_start_leaves_the_times_alone(ros, tmp_path, folder):
 def test_a_tombstone_is_not_stamped(ros, tmp_path, folder):
     map_id = map_id_of(folder)
     first = tmp_path / "seeds" / "first.db"
-    assert seed_store.main(seed_argv(tmp_path, folder, first)) == 0
+    assert build.main(seed_argv(tmp_path, folder, first)) == 0
     second = tmp_path / "seeds" / "wall-map.db"
     argv = seed_argv(
         tmp_path, folder, second, anchors=anchors_document(map_id, anchors=[anchor()]),
         extra=("--previous-seed", str(first)),
     )  # fmt: skip
-    assert seed_store.main(argv) == 0
+    assert build.main(argv) == 0
     db = make_store(tmp_path, folder)
 
     memory_node(db, folder).destroy_node()
@@ -736,11 +736,11 @@ def find_keys(node, map_id):
 def test_find_objects_shows_a_measured_anchor_and_hides_what_has_no_place(ros, tmp_path, folder):
     map_id = map_id_of(folder)
     first = tmp_path / "seeds" / "first.db"
-    assert seed_store.main(
+    assert build.main(
         seed_argv(tmp_path, folder, first, anchors=anchors_document(map_id, anchors=[anchor(), anchor("desk", surfaces=[]), bare_anchor()]))
     ) == 0  # fmt: skip
     second = tmp_path / "seeds" / "wall-map.db"
-    assert seed_store.main(
+    assert build.main(
         seed_argv(
             tmp_path, folder, second,
             anchors=anchors_document(map_id, anchors=[anchor(), bare_anchor()]),

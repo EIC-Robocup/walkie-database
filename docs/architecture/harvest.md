@@ -95,7 +95,7 @@ walkie-agent-ros's `config/locations.sim.toml` describes a blank-map demo, and i
 names are not this world's display names, so the builder refuses it. This world
 needs its own locations file, which does not exist yet.
 
-`pixi run db-seed-sim` runs `walkie_database.seed_sim`. It takes all of those, plus
+`pixi run db-seed-sim` runs `walkie_database.seeds.sim`. It takes all of those, plus
 `--clock-kind ros_sim` and `--output`, and optionally `--scene` with `--furniture` or
 `--anchors`, `--catalogue`, `--previous-seed`, `--id-floor` and `--replace`. It prints
 the normalized rooms as JSON, then the measured anchors when `--scene` is given, and
@@ -151,7 +151,7 @@ The memory matches detections by the label, so four pieces of the Chula world ar
 goes to the anchor's `official_name`, which `ObjectSummary` carries and a search
 matches, and the memory never changes it.
 
-`walkie_database.scene_furniture` measures one anchor per body:
+`walkie_database.seeds.mujoco_furniture` measures one anchor per body:
 
 - **Box:** the bounds of the body's collision geoms. A geom whose `contype` and
   `conaffinity` are both 0, directly or through its default class, only draws and is
@@ -514,9 +514,9 @@ Tests in this repository:
 
 | Test | What it checks |
 | ---- | -------------- |
-| `tests/test_seed_sim.py` | One `room` row per room in the world file, with the display name, and the location's pose and description. No coordinate from the world's room pose, and no anchor from its furniture. That the printed rooms build the same seed through `seed_store`. That every bad input writes nothing, the blank-map locations included. |
-| `tests/test_seed_store.py` | That the same inputs give the same rows, that a reseed keeps anchor IDs and tombstones removed ones, that `--id-floor` puts new anchors above it, that no L3 row or fake vector enters, and that an existing output is refused without `--replace`. |
-| `tests/test_restore.py` | A fresh `store_id`, the larger counters, the WAL of a killed node recovered first, a seed that would give an issued ID to another object refused, a held lock refused, and a crash before the replacement leaving the old store usable. |
+| `tests/test_seeds_sim.py` | One `room` row per room in the world file, with the display name, and the location's pose and description. No coordinate from the world's room pose, and no anchor from its furniture. That the printed rooms build the same seed through `seeds.build`. That every bad input writes nothing, the blank-map locations included. |
+| `tests/test_seeds_build.py` | That the same inputs give the same rows, that a reseed keeps anchor IDs and tombstones removed ones, that `--id-floor` puts new anchors above it, that no L3 row or fake vector enters, and that an existing output is refused without `--replace`. |
+| `tests/test_seeds_restore.py` | A fresh `store_id`, the larger counters, the WAL of a killed node recovered first, a seed that would give an issued ID to another object refused, a held lock refused, and a crash before the replacement leaving the old store usable. |
 | `tests/test_map_gate.py` | A node started on a seed answers `find_objects`, with no objects. A wrong map, digest, baseline or clock stops the start. People times follow a fake `/clock`. |
 | `tests/test_store_lock.py` | That a second holder is refused, and that the kernel drops the lock of a killed holder. |
 
@@ -529,8 +529,8 @@ real world's map yet.
 
 | Piece | Repository | Location |
 | ----- | ---------- | -------- |
-| Sim seed builder | walkie-database | `src/walkie_database/seed_sim.py`, on `seed_store.py` |
-| Restore tool and store lock | walkie-database | `src/walkie_database/restore.py`, `store/lock.py` |
+| Sim seed builder | walkie-database | `src/walkie_database/seeds/sim.py`, on `seeds/build.py` |
+| Restore tool and store lock | walkie-database | `src/walkie_database/seeds/restore.py`, `store/lock.py` |
 | Their tasks | walkie-database | `db-seed-sim`, `db-seed-store`, `db-restore` and `db-memory` in `pixi.toml` |
 | Their tests | walkie-database | See [Testing](#testing) |
 | The database node | walkie-database | `src/walkie_database/node.py` |

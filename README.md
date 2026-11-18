@@ -93,9 +93,10 @@ pixi run db-browse
 | `src/walkie_database/events.py`     | The task's event log                                      |
 | `src/walkie_database/demo.py`       | The sample data that `db-seed` writes                     |
 | `src/walkie_database/maps.py`       | Reads a map folder for its digest, and checks a store against it (the map gate) |
-| `src/walkie_database/seed_store.py` | Builds a store's seed from reviewed files                 |
-| `src/walkie_database/seed_sim.py`   | Adapts a sim world's files into `seed_store`              |
-| `src/walkie_database/restore.py`    | Resets a stopped store to a seed                          |
+| `src/walkie_database/seeds/build.py` | Builds a store's seed from reviewed files                |
+| `src/walkie_database/seeds/sim.py`  | Adapts a sim world's files into `seeds.build`             |
+| `src/walkie_database/seeds/mujoco_furniture.py` | Measures a sim world's furniture from its MuJoCo scene, as seed anchors |
+| `src/walkie_database/seeds/restore.py` | Resets a stopped store to a seed                       |
 | `src/walkie_map_id.py`              | The canonical map digest. Other repositories use this exact file |
 | `ros2_ws/src/walkie_database_msgs/` | The node's messages and services, built by `build-msgs`   |
 | `ros2_ws.repos`                     | The walkie-vision commit whose messages this repository nests |

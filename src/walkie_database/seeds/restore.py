@@ -1,6 +1,6 @@
 """Reset a stopped store to a seed, keeping its ID lineage.
 
-    python -m walkie_database.restore --seed PATH --db PATH --map-folder PATH \\
+    python -m walkie_database.seeds.restore --seed PATH --db PATH --map-folder PATH \\
         --clock-kind wall|ros_sim --replace
 
 This is the one write to a store outside the node, and it runs only while the node
@@ -46,7 +46,7 @@ from pathlib import Path
 
 from walkie_database.errors import Refused
 from walkie_database.maps import CLOCK_KINDS, MapFolder, check_store, read_map_folder
-from walkie_database.seed_store import COUNTERS, REFUSALS, check_seed_contents, read_counters
+from walkie_database.seeds.build import COUNTERS, REFUSALS, check_seed_contents, read_counters
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.lock import (
     StoreLock,
@@ -202,7 +202,7 @@ def restore(seed: str | Path, db: str | Path, map_folder: str | Path, clock_kind
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="python -m walkie_database.restore",
+        prog="python -m walkie_database.seeds.restore",
         description="Reset a stopped store to a seed. Run this only while the node is stopped.",
     )
     parser.add_argument("--seed", required=True, help="the seed file")

@@ -20,9 +20,9 @@ from seed_helpers import (
     write_yaml,
 )
 
-from walkie_database import seed_sim, seed_store
 from walkie_database.errors import Refused
 from walkie_database.scene import usable_surfaces
+from walkie_database.seeds import build, sim
 from walkie_database.store.connection import connect
 
 WORLD = """\
@@ -106,7 +106,7 @@ def rooms_printed(capsys):
 
 
 def test_the_rooms_come_from_the_world_the_names_and_the_locations(tmp_path, folder, output, capsys):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output)) == 0
+    assert sim.main(sim_argv(tmp_path, folder, output)) == 0
 
     conn = connect(output, readonly=True)
     rooms = {r["key"]: r for r in conn.execute("SELECT * FROM room")}
@@ -119,7 +119,7 @@ def test_the_rooms_come_from_the_world_the_names_and_the_locations(tmp_path, fol
 
 
 def test_a_sim_seed_has_a_ros_sim_clock_and_no_anchors_by_default(tmp_path, folder, output):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output)) == 0
+    assert sim.main(sim_argv(tmp_path, folder, output)) == 0
 
     conn = connect(output, readonly=True)
     assert conn.execute("SELECT clock_kind FROM map").fetchone()[0] == "ros_sim"
@@ -129,7 +129,7 @@ def test_a_sim_seed_has_a_ros_sim_clock_and_no_anchors_by_default(tmp_path, fold
 
 
 def test_the_worlds_flat_furniture_polygons_become_nothing(tmp_path, folder, output):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output)) == 0
+    assert sim.main(sim_argv(tmp_path, folder, output)) == 0
 
     conn = connect(output, readonly=True)
     assert conn.execute("SELECT count(*) FROM object").fetchone()[0] == 0
@@ -138,7 +138,7 @@ def test_the_worlds_flat_furniture_polygons_become_nothing(tmp_path, folder, out
 
 
 def test_the_normalized_rooms_are_printed_before_the_seed_is_written(tmp_path, folder, output, capsys):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output)) == 0
+    assert sim.main(sim_argv(tmp_path, folder, output)) == 0
 
     printed = rooms_printed(capsys)
     assert printed["schema_version"] == 1
@@ -146,8 +146,8 @@ def test_the_normalized_rooms_are_printed_before_the_seed_is_written(tmp_path, f
     assert {r["key"] for r in printed["rooms"]} == {"living_room", "kitchen_room"}
 
 
-def test_the_printed_rooms_build_the_same_seed_through_seed_store(tmp_path, folder, output, capsys):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output)) == 0
+def test_the_printed_rooms_build_the_same_seed_through_seeds_build(tmp_path, folder, output, capsys):
+    assert sim.main(sim_argv(tmp_path, folder, output)) == 0
     printed = rooms_printed(capsys)
     other = tmp_path / "other" / "seed.db"
 
@@ -156,7 +156,7 @@ def test_the_printed_rooms_build_the_same_seed_through_seed_store(tmp_path, fold
         tmp_path, folder, other, rooms=printed, clock_kind="ros_sim",
         anchors=anchors_document(map_id, anchors=[]), catalogue=catalogue_document(objects=[]),
     )  # fmt: skip
-    assert seed_store.main(argv) == 0
+    assert build.main(argv) == 0
 
     first, second = connect(output, readonly=True), connect(other, readonly=True)
     assert dump_rows(first) == dump_rows(second)
@@ -170,7 +170,7 @@ def test_optional_anchors_and_catalogue_are_used(tmp_path, folder, output):
     catalogue = write_yaml(tmp_path / "c.yaml", catalogue_document())
     argv = sim_argv(tmp_path, folder, output, extra=("--anchors", str(anchors), "--catalogue", str(catalogue)))
 
-    assert seed_sim.main(argv) == 0
+    assert sim.main(argv) == 0
 
     conn = connect(output, readonly=True)
     assert conn.execute("SELECT key FROM object").fetchone()[0] == "table"
@@ -182,7 +182,7 @@ def test_the_id_floor_reaches_the_seed(tmp_path, folder, output):
     anchors = write_yaml(tmp_path / "a.yaml", anchors_document(map_id_of(folder), anchors=[anchor()]))
     argv = sim_argv(tmp_path, folder, output, extra=("--anchors", str(anchors), "--id-floor", "7"))
 
-    assert seed_sim.main(argv) == 0
+    assert sim.main(argv) == 0
 
     conn = connect(output, readonly=True)
     assert tuple(conn.execute("SELECT key, id FROM object").fetchone()) == ("table", 8)
@@ -225,7 +225,7 @@ def documents_printed(capsys):
 
 
 def test_the_scenes_furniture_becomes_the_seeds_anchors(tmp_path, folder, output):
-    assert seed_sim.main(scene_argv(tmp_path, folder, output)) == 0
+    assert sim.main(scene_argv(tmp_path, folder, output)) == 0
 
     conn = connect(output, readonly=True)
     table = conn.execute("SELECT * FROM object WHERE key = 'table'").fetchone()
@@ -239,13 +239,13 @@ def test_the_scenes_furniture_becomes_the_seeds_anchors(tmp_path, folder, output
 
 
 def test_the_printed_anchors_build_the_same_seed_through_an_anchors_file(tmp_path, folder, output, capsys):
-    assert seed_sim.main(scene_argv(tmp_path, folder, output)) == 0
+    assert sim.main(scene_argv(tmp_path, folder, output)) == 0
     rooms, anchors = documents_printed(capsys)
     assert rooms["rooms"][0]["key"] == "living_room"
     other = tmp_path / "other" / "seed.db"
 
     from_file = write_yaml(tmp_path / "anchors.yaml", anchors)
-    assert seed_sim.main(sim_argv(tmp_path, folder, other, extra=("--anchors", str(from_file)))) == 0
+    assert sim.main(sim_argv(tmp_path, folder, other, extra=("--anchors", str(from_file)))) == 0
 
     first, second = connect(output, readonly=True), connect(other, readonly=True)
     assert dump_rows(first) == dump_rows(second)
@@ -255,7 +255,7 @@ def test_the_printed_anchors_build_the_same_seed_through_an_anchors_file(tmp_pat
 
 def test_a_scene_that_cannot_be_measured_writes_nothing(tmp_path, folder, output, capsys):
     scene = SCENE.replace('pos="2 2 0"', 'pos="2 2 0" quat="0.92 0 0 0.38"')
-    assert seed_sim.main(scene_argv(tmp_path, folder, output, scene=scene)) == 1
+    assert sim.main(scene_argv(tmp_path, folder, output, scene=scene)) == 1
 
     error = capsys.readouterr().err
     assert "Refused, and wrote nothing: The body w_table is rotated" in error
@@ -277,7 +277,7 @@ def test_the_scene_flags_go_together_and_not_with_anchors(tmp_path, folder, outp
         del argv[at : at + 2]
 
     with pytest.raises(SystemExit) as stopped:
-        seed_sim.main(argv)
+        sim.main(argv)
 
     assert stopped.value.code == 2
     assert message in capsys.readouterr().err
@@ -303,7 +303,7 @@ def test_the_scene_flags_go_together_and_not_with_anchors(tmp_path, folder, outp
     ],
 )  # fmt: skip
 def test_a_bad_input_writes_nothing(tmp_path, folder, output, changes, message, capsys):
-    assert seed_sim.main(sim_argv(tmp_path, folder, output, **changes)) == 1
+    assert sim.main(sim_argv(tmp_path, folder, output, **changes)) == 1
 
     error = capsys.readouterr().err
     assert "Refused, and wrote nothing" in error
@@ -322,7 +322,7 @@ def test_every_path_and_identity_argument_is_required(tmp_path, folder, output, 
     del argv[at : at + 2]
 
     with pytest.raises(SystemExit) as stopped:
-        seed_sim.main(argv)
+        sim.main(argv)
 
     assert stopped.value.code == 2
     assert not output.parent.exists()
@@ -330,17 +330,17 @@ def test_every_path_and_identity_argument_is_required(tmp_path, folder, output, 
 
 
 def test_normalizing_takes_no_coordinate_from_the_worlds_pose():
-    rooms = seed_sim.normalize_rooms("m", tomllib.loads(WORLD), tomllib.loads(LOCATIONS), ROOM_NAMES)["rooms"]
+    rooms = sim.normalize_rooms("m", tomllib.loads(WORLD), tomllib.loads(LOCATIONS), ROOM_NAMES)["rooms"]
     assert [r["stand_pose"] for r in rooms] == [[1.0, 1.0, 0.5], [6.0, 1.0, 1.5]]
 
 
 def test_normalizing_gives_the_rooms_documents_shape(folder):
     map_id = map_id_of(folder)
-    normal = seed_sim.normalize_rooms(map_id, tomllib.loads(WORLD), tomllib.loads(LOCATIONS), ROOM_NAMES)
+    normal = sim.normalize_rooms(map_id, tomllib.loads(WORLD), tomllib.loads(LOCATIONS), ROOM_NAMES)
     assert set(normal) == set(rooms_document(map_id))
     assert set(normal["rooms"][0]) == set(room())
 
 
 def test_normalizing_refuses_a_non_mapping_room_names_file():
     with pytest.raises(Refused, match="must be a mapping"):
-        seed_sim.normalize_rooms("m", {}, {}, ["living_room"])
+        sim.normalize_rooms("m", {}, {}, ["living_room"])

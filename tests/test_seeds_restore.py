@@ -16,12 +16,12 @@ from seed_helpers import (
     write_map_folder,
 )
 
-from walkie_database import restore as restore_tool
-from walkie_database import seed_store
 from walkie_database.errors import Refused
 from walkie_database.events import REMEMBER_EVENT, add_event
 from walkie_database.objects import NewObject, insert_object, reserve_object_ids
-from walkie_database.restore import main, restore
+from walkie_database.seeds import build
+from walkie_database.seeds import restore as restore_tool
+from walkie_database.seeds.restore import main, restore
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.ledger import record_write
 from walkie_database.store.lock import StoreLock
@@ -36,7 +36,7 @@ def folder(tmp_path):
 @pytest.fixture
 def seed(tmp_path, folder):
     path = tmp_path / "seeds" / "seed.db"
-    assert seed_store.main(seed_argv(tmp_path, folder, path)) == 0
+    assert build.main(seed_argv(tmp_path, folder, path)) == 0
     return path
 
 
@@ -103,7 +103,7 @@ def test_a_restored_store_has_the_seeds_rows_and_a_fresh_store_id(seed, db, fold
 def test_a_restore_keeps_an_anchors_official_name(tmp_path, folder, db):
     seed = tmp_path / "named" / "seed.db"
     anchors = anchors_document(map_id_of(folder), [anchor(official_name="coffee table"), bare_anchor()])
-    assert seed_store.main(seed_argv(tmp_path, folder, seed, anchors=anchors)) == 0
+    assert build.main(seed_argv(tmp_path, folder, seed, anchors=anchors)) == 0
     restore(seed, db, folder, "wall")
     assert scalar(db, "SELECT official_name FROM object WHERE key = 'table'") == "coffee table"
 
@@ -271,7 +271,7 @@ def build_seed(tmp_path, folder, name, anchors, extra=()):
     path = tmp_path / "seeds" / name
     argv = seed_argv(tmp_path / name, folder, path, anchors=anchors_document(map_id_of(folder), anchors=anchors),
                      extra=extra)  # fmt: skip
-    assert seed_store.main(argv) == 0
+    assert build.main(argv) == 0
     return path
 
 
@@ -565,7 +565,7 @@ def test_an_outgoing_store_of_another_map_stays(seed, db, folder, tmp_path, caps
     other = write_map_folder(tmp_path / "other_map", pixel=7)
     other_seed = tmp_path / "seeds" / "other.db"
     map_id = map_id_of(other)
-    assert seed_store.main(
+    assert build.main(
         seed_argv(tmp_path, other, other_seed, rooms=rooms_document(map_id),
                   anchors=anchors_document(map_id, anchors=[anchor()]))  # fmt: skip
     ) == 0
@@ -581,7 +581,7 @@ def test_an_outgoing_store_of_another_map_stays(seed, db, folder, tmp_path, caps
 def test_an_outgoing_store_on_another_clock_stays(seed, db, folder, tmp_path):
     restore(seed, db, folder, "wall")
     sim_seed = tmp_path / "seeds" / "sim.db"
-    assert seed_store.main(seed_argv(tmp_path, folder, sim_seed, clock_kind="ros_sim")) == 0
+    assert build.main(seed_argv(tmp_path, folder, sim_seed, clock_kind="ros_sim")) == 0
     before = db.read_bytes()
 
     with pytest.raises(Refused, match="runs on the clock"):

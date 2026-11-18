@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 from seed_helpers import anchor, anchors_document, map_id_of, rooms_document, seed_argv, write_map_folder
 
-from walkie_database import seed_store
 from walkie_database.object_memory import ANCHOR, MapDetection, MergeConfig
+from walkie_database.seeds import build
 from walkie_database.store.connection import connect
 
 REPO = Path(__file__).resolve().parents[1]
@@ -43,7 +43,7 @@ def build_seed(tmp_path: Path) -> Path:
     map_id = map_id_of(folder)
     argv = seed_argv(tmp_path, folder, output, rooms=rooms_document(map_id),
                      anchors=anchors_document(map_id, anchors=[SOFA]))
-    assert seed_store.main(argv) == 0
+    assert build.main(argv) == 0
     return output
 
 

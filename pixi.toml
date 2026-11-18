@@ -124,15 +124,15 @@ description = "Run the database node on a seeded store, gated on its map (append
 # A reseed takes --previous-seed, and --id-floor N when a store restored from the
 # old seed has given out IDs up to N since. db-restore names N when it refuses.
 [tasks.db-seed-store]
-cmd = "python -m walkie_database.seed_store"
+cmd = "python -m walkie_database.seeds.build"
 description = "Build a store's seed from reviewed room, anchor and catalogue files"
 
 [tasks.db-seed-sim]
-cmd = "python -m walkie_database.seed_sim"
+cmd = "python -m walkie_database.seeds.sim"
 description = "Build a store's seed from a sim world's authoring file and a locations file"
 
 [tasks.db-restore]
-cmd = "python -m walkie_database.restore"
+cmd = "python -m walkie_database.seeds.restore"
 description = "Reset a stopped store to a seed, keeping its ID lineage"
 
 # Offline: no ROS graph, no node and no store of yours is touched. It writes only

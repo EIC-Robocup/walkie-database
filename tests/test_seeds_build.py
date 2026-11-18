@@ -41,7 +41,7 @@ from walkie_database.scene import (
     room_outline,
     usable_surfaces,
 )
-from walkie_database.seed_store import RUN_TABLES, SEED_STORE_ID, main, write_seed
+from walkie_database.seeds.build import RUN_TABLES, SEED_STORE_ID, main, write_seed
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.lock import StoreLock, lock_path
 from walkie_database.store.migrate import load_migrations, migrate, schema_version
@@ -919,7 +919,7 @@ def test_a_real_vector_is_stored_as_a_unit_vector(tmp_path, folder, map_id, outp
 
 def test_no_seed_tool_imports_a_model_or_the_sample_house():
     source = Path(walkie_database.__file__).parent
-    for name in ("seed_store.py", "seed_sim.py", "restore.py", "maps.py", "store/lock.py"):
+    for name in ("seeds/build.py", "seeds/sim.py", "seeds/restore.py", "maps.py", "store/lock.py"):
         tree = ast.parse((source / name).read_text())
         imported = set()
         for statement in ast.walk(tree):
