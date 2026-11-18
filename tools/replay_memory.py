@@ -6,10 +6,10 @@
 The bag needs the detection topic, /tf, /tf_static and /clock. The tool reads it in
 order and does what the node does in memory mode, without ROS discovery or timing:
 
-- Each array is checked by ``ingress.check_observation`` against the latest /clock
-  sample, then looked up in TF at its exact stamp once 50 ms more of the bag has
-  been read (the node's lookup timeout), and merged through
-  ``object_intake.map_detections``.
+- Each array is checked by ``ros.vision_input.check_observation`` against the latest
+  /clock sample, then looked up in TF at its exact stamp once 50 ms more of the bag
+  has been read (the node's lookup timeout), and merged through
+  ``ros.vision_input.map_detections``.
 - Every ``--merge-period`` seconds of /clock, the memory runs one round of upkeep
   and saves into a scratch store, as the node's timer does. So the boxes, surfaces
   and ``on`` relations are the node's own.
@@ -51,11 +51,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from walkie_database.errors import Rejected  # noqa: E402
-from walkie_database.ingress import check_observation, stamp_seconds  # noqa: E402
-from walkie_database.object_intake import map_detections  # noqa: E402
 from walkie_database.object_memory import ANCHOR, MOVABLE, Maintenance, MapDetection, MergeConfig, ObjectMemory  # noqa: E402
 from walkie_database.object_memory_store import load_relations, load_tracks, save  # noqa: E402
 from walkie_database.objects import OBJECT  # noqa: E402
+from walkie_database.ros.vision_input import check_observation, map_detections, stamp_seconds  # noqa: E402
 from walkie_database.store.connection import connect, transaction  # noqa: E402
 from walkie_database.store.migrate import migrate  # noqa: E402
 from walkie_database.vector_tables import vector_tables  # noqa: E402

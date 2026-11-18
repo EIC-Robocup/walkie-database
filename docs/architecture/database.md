@@ -508,7 +508,7 @@ handler reaches the store
 ([ADR-0021](decisions/0021-rooms-and-object-queries.md)). It holds the node's
 connection, so all its SQL runs on the executor's thread
 ([ADR-0005](decisions/0005-one-node-owns-the-database.md)).
-`src/walkie_database/results.py` turns its records into messages, and refuses a
+`src/walkie_database/ros/messages.py` turns its records into messages, and refuses a
 value that a field cannot hold before the response goes out.
 
 A search takes an `ObjectQuery`, and runs in this order:

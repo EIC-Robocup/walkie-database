@@ -35,7 +35,7 @@ from walkie_database_msgs.srv import (
 from walkie_database.maps import MapGateError
 from walkie_database.node import DatabaseNode
 from walkie_database.queries import ObjectRecord
-from walkie_database.results import SNAPSHOT_SCHEMA_VERSION, object_summary, to_time as result_time
+from walkie_database.ros.messages import SNAPSHOT_SCHEMA_VERSION, object_summary, to_time as result_time
 from walkie_database.store.connection import connect, transaction
 
 OK = OperationStatus.OK

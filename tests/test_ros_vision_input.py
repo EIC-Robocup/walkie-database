@@ -9,7 +9,7 @@ from memory_helpers import MAP, STREAM, block_of_points, cloud, cloud_fields, de
 from sensor_msgs.msg import CompressedImage, PointField
 
 from walkie_database.errors import Rejected
-from walkie_database.ingress import (
+from walkie_database.ros.vision_input import (
     MAX_CLOUD_POINTS,
     MAX_CROP_BYTES,
     MAX_CROP_SIDE,

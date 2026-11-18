@@ -35,7 +35,9 @@ include_external_packages = true
 id = "ros-stays-in-the-adapters"
 name = "Only the node and the ROS adapters touch ROS"
 type = "forbidden"
-# Every module but node, ingress, object_intake, localize, results and object_markers.
+# Every module but node, ros.messages, ros.vision_input, ros.frames and ros.markers.
+# walkie_database.ros, the init of the adapters' subpackage, holds only a docstring and
+# stays here, so it can never import ROS.
 # The package init counts on its own, not as the package, and a subpackage named here
 # would cover only its own __init__. tests/test_import_contracts.py fails when any
 # module of walkie_database, at any depth, is missing here.
@@ -52,6 +54,7 @@ source_modules = [
     "walkie_database.objects",
     "walkie_database.people",
     "walkie_database.queries",
+    "walkie_database.ros",
     "walkie_database.scene",
     "walkie_database.seeds",
     "walkie_database.seeds.build",
@@ -88,10 +91,9 @@ id = "topic-side-runs-no-sql"
 name = "The code that handles topics runs no SQL"
 type = "forbidden"
 source_modules = [
-    "walkie_database.ingress",
-    "walkie_database.object_intake",
-    "walkie_database.localize",
-    "walkie_database.object_markers",
+    "walkie_database.ros.vision_input",
+    "walkie_database.ros.frames",
+    "walkie_database.ros.markers",
     "walkie_database.object_memory",
 ]
 forbidden_modules = [

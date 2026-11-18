@@ -1,12 +1,18 @@
-"""Checks on an observation from vision, and the slot that keeps the newest one.
+"""Checks on an observation from vision, the slot that keeps the newest one, and its detections in the map frame.
 
 This is the database's own boundary. It takes nothing on trust from the publisher,
-and it refuses a whole array when any part is malformed. LocalizeObjects uses the
-same checks as the topic, and the object memory will use them too.
+and it refuses a whole array when any part is malformed. LocalizeObjects and the
+topic that feeds the object memory both use the same checks.
 
 Nothing here reads or writes SQL, so a topic callback can never add a row. An array
-that passes is counted and kept in one slot, which the next array replaces. Fusing
-it into objects arrives with the object memory (ADR-0011).
+that passes is counted and kept in one slot, which the next array replaces. The node
+then fuses its detections into the object memory (ADR-0011).
+
+:func:`map_detections` then turns a checked ObjectDetectionArray into map-frame
+detections for the object memory. The node and ``tools/replay_memory.py`` both call
+it, so a recording replayed offline is merged exactly as the node merges it live.
+The array must already have passed :func:`check_observation`, and *transform* is the
+camera's pose in the map frame at the array's stamp.
 """
 
 from __future__ import annotations
@@ -17,12 +23,14 @@ from collections.abc import Mapping
 
 import numpy as np
 from builtin_interfaces.msg import Time
+from geometry_msgs.msg import TransformStamped
 from sensor_msgs.msg import CompressedImage, PointCloud2, PointField
 from std_msgs.msg import Header
 from vision_msgs.msg import BoundingBox2D
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
 from walkie_database.errors import Rejected
+from walkie_database.object_memory import MapDetection, rotation_matrix
 
 MAX_ARRAY_AGE_S = 1.0
 MAX_FUTURE_S = 0.005
@@ -283,3 +291,32 @@ class ObservationSlot:
             return str(e)
         self.latest = msg
         return None
+
+
+def map_detections(message: ObjectDetectionArray, transform: TransformStamped) -> list[MapDetection]:
+    """The detections that have points, with their points moved into the map frame."""
+    t, r = transform.transform.translation, transform.transform.rotation
+    position, rotation = (t.x, t.y, t.z), (r.x, r.y, r.z, r.w)
+    turn, offset = rotation_matrix(rotation), np.array(position)
+    stamp = stamp_seconds(message.header.stamp)
+    detections = []
+    for detection in message.detections:
+        if detection.points.width == 0:
+            continue
+        points = cloud_points(detection.points).astype(np.float64) @ turn.T + offset
+        has_vector = bool(detection.embedding_model)
+        detections.append(
+            MapDetection(
+                label=detection.label,
+                score=detection.score,
+                points=points,
+                stamp=stamp,
+                view_quality=detection.view_quality,
+                model=detection.embedding_model,
+                embedding=np.asarray(detection.embedding, dtype=np.float64) if has_vector else None,
+                camera_position=position,
+                camera_rotation=rotation,
+                color_shares=tuple(detection.color_shares) or None,
+            )
+        )
+    return detections

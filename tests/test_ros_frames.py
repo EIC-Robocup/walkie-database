@@ -34,8 +34,8 @@ from walkie_database_msgs.srv import (
 )
 from walkie_vision_msgs.msg import ObjectDetectionArray
 
-from walkie_database.localize import LOOKUP_TIMEOUT
 from walkie_database.node import DatabaseNode
+from walkie_database.ros.frames import LOOKUP_TIMEOUT
 from walkie_database.store.connection import connect
 
 OK, INVALID, NOT_FOUND, STALE, TF_UNAVAILABLE, WRONG_MAP, NOT_READY = (

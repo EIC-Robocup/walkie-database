@@ -26,7 +26,7 @@ from walkie_database_msgs.msg import LocalizedDetection, OperationStatus
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
 from walkie_database.geometry import rotate
-from walkie_database.ingress import cloud_points
+from walkie_database.ros.vision_input import cloud_points
 
 LOOKUP_TIMEOUT = Duration(seconds=0.05)
 # Any jump back of the clock, however small, means that the sim restarted. Old

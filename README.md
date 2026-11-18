@@ -81,6 +81,10 @@ pixi run db-browse
 | Path                                | What it holds                                             |
 | ----------------------------------- | --------------------------------------------------------- |
 | `src/walkie_database/node.py`       | The ROS 2 node that owns the database                     |
+| `src/walkie_database/ros/messages.py` | Turns the store's records into service messages, and refuses a value a field cannot hold |
+| `src/walkie_database/ros/vision_input.py` | Checks a detection array from vision, and moves its detections into the map frame |
+| `src/walkie_database/ros/frames.py` | The TF thread, and the centroids that `localize_objects` answers |
+| `src/walkie_database/ros/markers.py` | The object memory's markers and point cloud               |
 | `src/walkie_database/people.py`     | The SQL behind the people and session services            |
 | `src/walkie_database/vector_tables.py` | Finds each model's vector table, and scales a vector to length 1 |
 | `src/walkie_database/errors.py`     | The refusals a caller may show                            |

@@ -90,7 +90,6 @@ from contextlib import closing
 from pathlib import Path
 
 import rclpy
-from geometry_msgs.msg import Point, Quaternion, Vector3
 from rcl_interfaces.msg import ParameterDescriptor, SetParametersResult
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -100,14 +99,7 @@ from rosgraph_msgs.msg import Clock
 from sensor_msgs.msg import PointCloud2
 from std_msgs.msg import String
 from visualization_msgs.msg import MarkerArray
-from walkie_database_msgs.msg import (
-    Fact,
-    ModelInfo,
-    OperationStatus,
-    PersonMatch,
-    PersonMatches,
-    RememberedObject,
-)
+from walkie_database_msgs.msg import OperationStatus, PersonMatches
 from walkie_database_msgs.srv import (
     ArenaReset,
     DescribeObject,
@@ -135,8 +127,6 @@ from walkie_database import object_memory_store, people
 from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.events import NewEvent
 from walkie_database.geometry import FramePose
-from walkie_database.ingress import ObservationSlot, check_observation
-from walkie_database.localize import FrameSource, localize
 from walkie_database.maps import (
     ROS_SIM,
     WALL,
@@ -145,9 +135,6 @@ from walkie_database.maps import (
     check_store,
     read_map_folder,
 )
-from walkie_database.object_intake import map_detections
-from walkie_database.object_markers import cloud_message as memory_cloud_message
-from walkie_database.object_markers import marker_array
 from walkie_database.object_memory import (
     DEFAULT_ANCHOR_LABELS,
     DEFAULT_IGNORED_LABELS,
@@ -157,22 +144,29 @@ from walkie_database.object_memory import (
 )
 from walkie_database.objects import OBJECT
 from walkie_database.queries import DEFAULT_THING_COSINE, ObjectRepository
-from walkie_database.results import (
+from walkie_database.ros.frames import FrameSource, localize
+from walkie_database.ros.markers import cloud_message as memory_cloud_message
+from walkie_database.ros.markers import marker_array
+from walkie_database.ros.messages import (
     cloud_message,
     event_message,
+    model_infos,
     object_match,
     object_summary,
+    person_match,
     prior_message,
+    remembered_object,
     room_summary,
     snapshot_text,
     surface_message,
     to_query,
 )
-from walkie_database.results import to_time as _time
+from walkie_database.ros.messages import to_time as _time
+from walkie_database.ros.vision_input import ObservationSlot, check_observation, map_detections
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.lock import StoreLock, StoreLocked
 from walkie_database.store.migrate import migrate
-from walkie_database.vector_tables import VectorTables, vector_tables
+from walkie_database.vector_tables import vector_tables
 
 # max_results of FindObjects and MatchPeople when the caller sends 0, and the
 # most it may ask for. The node runs one callback at a time, so a search must
@@ -180,7 +174,7 @@ from walkie_database.vector_tables import VectorTables, vector_tables
 DEFAULT_MAX_RESULTS = 10
 MAX_RESULTS_LIMIT = 100
 
-# The range of RememberedObject.n_detections and of the status counters (uint32).
+# The range of the status counters (uint32).
 _UINT32_MAX = 2**32 - 1
 _NANOSEC_PER_S = 1_000_000_000
 
@@ -824,7 +818,7 @@ class DatabaseNode(Node):
                 _FIND_OBJECTS_SQL,
                 {"map_id": map_id, "label": request.label.strip(), "limit": limit + 1},
             ).fetchall()
-            objects = [_remembered_object(row) for row in rows[:limit]]
+            objects = [remembered_object(row) for row in rows[:limit]]
         except (sqlite3.Error, ValueError) as e:
             self.get_logger().error(f"find_objects failed: {e}")
             response.success = False
@@ -854,8 +848,8 @@ class DatabaseNode(Node):
         response.resumed = started.resumed
         response.people = started.people
         response.started_at = started_at
-        response.face_models = _model_infos(models[people.FACE])
-        response.appearance_models = _model_infos(models[people.APPEARANCE])
+        response.face_models = model_infos(models[people.FACE])
+        response.appearance_models = model_infos(models[people.APPEARANCE])
         if started.resumed:
             response.message = f"Resumed session {started.id}, with {_people(started.people)}."
         elif request.resume:
@@ -956,7 +950,7 @@ class DatabaseNode(Node):
                 self.conn, kind, [(q.model, q.embedding) for q in request.queries], limit
             )
             results = [
-                PersonMatches(people=[_person_match(row) for row in rows])
+                PersonMatches(people=[person_match(row) for row in rows])
                 for rows in matched.results
             ]
         except Refused as e:
@@ -1015,54 +1009,6 @@ class DatabaseNode(Node):
             self.conn.execute("SELECT 1 FROM map WHERE id = ?", (map_id,)).fetchone()
             is not None
         )
-
-
-def _remembered_object(row: sqlite3.Row) -> RememberedObject:
-    """One row of _FIND_OBJECTS_SQL as a message.
-
-    rclpy does not check integer ranges when it builds a message. A value out
-    of range fails only when the response is sent, after the callback, and
-    that stops the node. So this raises ValueError for such a row instead.
-    """
-    if not 0 <= row["n_detections"] <= _UINT32_MAX:
-        raise ValueError(
-            f"object {row['id']} has n_detections {row['n_detections']}, "
-            "which uint32 cannot hold"
-        )
-    return RememberedObject(
-        id=row["id"],
-        label=row["label"],
-        caption=row["caption"] or "",
-        map_id=row["map_id"],
-        frame_id=row["frame_id"],
-        position=Point(x=row["center_x"], y=row["center_y"], z=row["center_z"]),
-        orientation=Quaternion(x=row["qx"], y=row["qy"], z=row["qz"], w=row["qw"]),
-        size=Vector3(x=row["size_x"], y=row["size_y"], z=row["size_z"]),
-        room=row["room"] or "",
-        n_detections=row["n_detections"],
-        last_seen=_time(row["last_seen"], f"object {row['id']} has last_seen"),
-    )
-
-
-def _person_match(row: sqlite3.Row) -> PersonMatch:
-    """One row of a match query as a message."""
-    return PersonMatch(
-        person_id=row["person_id"],
-        session_id=row["session_id"] or 0,
-        name=row["name"] or "",
-        facts=[
-            Fact(key=key, value=value)
-            for key, value in people.facts_of(row["attributes"], row["person_id"])
-        ],
-        # About -3e-8 for the same direction, which float32 holds as is.
-        distance=row["distance"],
-    )
-
-
-def _model_infos(tables: VectorTables) -> list[ModelInfo]:
-    return [
-        ModelInfo(model=model, length=length) for model, length in sorted(tables.lengths.items())
-    ]
 
 
 def _people(n: int) -> str:

@@ -81,10 +81,10 @@ The code is in four modules, all under `src/walkie_database/`:
 
 | Module | What it does |
 | ------ | ------------ |
-| `object_intake.py` | Turns a checked array into map-frame detections. The node and the replay tool both call it |
+| `ros/vision_input.py` | Checks an array, and turns a checked array into map-frame detections. The node and the replay tool both call it |
 | `object_memory.py` | Matching, merging and upkeep, with no ROS and no SQL |
 | `object_memory_store.py` | Saves tracks, surfaces and relations, and loads them at start |
-| `object_markers.py` | The `MarkerArray` and the `PointCloud2` |
+| `ros/markers.py` | The `MarkerArray` and the `PointCloud2` |
 
 ### 1. Receive detections
 

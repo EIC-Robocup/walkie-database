@@ -23,7 +23,7 @@ from memory_helpers import memory_store
 from seed_helpers import map_id_of, write_map_folder
 
 import walkie_database
-from walkie_database.ingress import COLOR_SHARES
+from walkie_database.ros.vision_input import COLOR_SHARES
 
 REPO = Path(__file__).resolve().parents[1]
 PACKAGE = REPO / "src" / "walkie_database"

@@ -5,8 +5,8 @@ import pytest
 from builtin_interfaces.msg import Time
 from visualization_msgs.msg import Marker
 
-from walkie_database.object_markers import marker_array
 from walkie_database.object_memory import ANCHOR, MOVABLE, Box, Track
+from walkie_database.ros.markers import marker_array
 
 
 def stored(object_id, label, layer, box, surface_z=None):

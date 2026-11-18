@@ -19,7 +19,7 @@ SRC = ROOT / "src"
 PYPROJECT = ROOT / "pyproject.toml"
 
 # The modules that talk to ROS: the node and its adapters.
-ROS_ADAPTERS = {"node", "ingress", "object_intake", "localize", "results", "object_markers"}
+ROS_ADAPTERS = {"node", "ros.messages", "ros.vision_input", "ros.frames", "ros.markers"}
 # The external packages that count as ROS: the client library, TF, the generated
 # interfaces and their messages.
 ROS_PREFIXES = ("rcl", "ros", "tf2", "builtin_interfaces")

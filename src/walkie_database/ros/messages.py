@@ -3,6 +3,10 @@
 A value a message cannot hold raises ValueError here. rclpy does not check integer
 ranges when it builds a message. A value out of range fails only when the response is
 sent, after the callback, and that stops the node.
+
+The node's own services use the rest: :func:`remembered_object` for a FindObjects
+row, :func:`person_match` for a row of a people match, and :func:`model_infos` for
+the vector tables that StartSession reports.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ from __future__ import annotations
 import array
 import json
 import math
+import sqlite3
 
 from builtin_interfaces.msg import Time
 from geometry_msgs.msg import Point, Point32, Polygon, Pose, PoseStamped, Quaternion, Vector3
@@ -18,14 +23,18 @@ from std_msgs.msg import Header
 from walkie_database_msgs.msg import (
     Event,
     Fact,
+    ModelInfo,
     ObjectMatch,
     ObjectQuery,
     ObjectSummary,
+    PersonMatch,
+    RememberedObject,
     RoomSummary,
     SearchPrior,
     Surface,
 )
 
+from walkie_database import people
 from walkie_database.events import EventRecord
 from walkie_database.geometry import quaternion_of_yaw
 from walkie_database.queries import (
@@ -38,6 +47,7 @@ from walkie_database.queries import (
     Snapshot,
     SurfaceRecord,
 )
+from walkie_database.vector_tables import VectorTables
 
 _INT32_MIN, _INT32_MAX = -(2**31), 2**31 - 1
 _UINT32_MAX = 2**32 - 1
@@ -274,3 +284,51 @@ def snapshot_text(snapshot: Snapshot, *, sequence: int, now: float) -> str:
         },
         allow_nan=False,
     )
+
+
+def remembered_object(row: sqlite3.Row) -> RememberedObject:
+    """One row of _FIND_OBJECTS_SQL as a message.
+
+    rclpy does not check integer ranges when it builds a message. A value out
+    of range fails only when the response is sent, after the callback, and
+    that stops the node. So this raises ValueError for such a row instead.
+    """
+    if not 0 <= row["n_detections"] <= _UINT32_MAX:
+        raise ValueError(
+            f"object {row['id']} has n_detections {row['n_detections']}, "
+            "which uint32 cannot hold"
+        )
+    return RememberedObject(
+        id=row["id"],
+        label=row["label"],
+        caption=row["caption"] or "",
+        map_id=row["map_id"],
+        frame_id=row["frame_id"],
+        position=Point(x=row["center_x"], y=row["center_y"], z=row["center_z"]),
+        orientation=Quaternion(x=row["qx"], y=row["qy"], z=row["qz"], w=row["qw"]),
+        size=Vector3(x=row["size_x"], y=row["size_y"], z=row["size_z"]),
+        room=row["room"] or "",
+        n_detections=row["n_detections"],
+        last_seen=to_time(row["last_seen"], f"object {row['id']} has last_seen"),
+    )
+
+
+def person_match(row: sqlite3.Row) -> PersonMatch:
+    """One row of a match query as a message."""
+    return PersonMatch(
+        person_id=row["person_id"],
+        session_id=row["session_id"] or 0,
+        name=row["name"] or "",
+        facts=[
+            Fact(key=key, value=value)
+            for key, value in people.facts_of(row["attributes"], row["person_id"])
+        ],
+        # About -3e-8 for the same direction, which float32 holds as is.
+        distance=row["distance"],
+    )
+
+
+def model_infos(tables: VectorTables) -> list[ModelInfo]:
+    return [
+        ModelInfo(model=model, length=length) for model, length in sorted(tables.lengths.items())
+    ]
