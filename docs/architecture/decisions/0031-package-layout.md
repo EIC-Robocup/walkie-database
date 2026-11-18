@@ -62,7 +62,7 @@ src/walkie_database/
   object_memory/                      detections to remembered objects
     fusion.py                         merges detections into tracks in RAM, no ROS, no SQL (was object_memory.py)
     persistence.py                    saves and loads the tracks, and their relations (was object_memory_store.py)
-tools/replay_memory.py                replays a recorded drive through the object memory (unchanged)
+tools/replay_memory.py                replays a recorded drive through the object memory (same path)
 tools/import_interfaces.py            clones the pinned walkie-vision commit (unchanged)
 ```
 
@@ -119,11 +119,12 @@ We considered, and rejected:
   its seed, gave byte-identical output across every move.
 - vcstool replaces `tools/import_interfaces.py` only after walkie-vision's branch is
   on GitHub. Until then the tool, its test and the `import-interfaces` task stay.
-- Other repositories name only `walkie_database.node` and pixi task names, with two
-  exceptions in walkie-agent-ros: `docs/architecture/harvest.md` cites
-  `walkie_database.seed_sim`, and a comment in `config/locations.chula_pat14_6.toml`
-  names `seed_sim`. Both mean `walkie_database.seeds.sim` now. The files belong to
-  walkie-agent-ros, so the fixes land there.
+- Live files in other repositories name only `walkie_database.node` and pixi task
+  names, with two exceptions in walkie-agent-ros: `docs/architecture/harvest.md`
+  cites `walkie_database.seed_sim`, and a comment in
+  `config/locations.chula_pat14_6.toml` names `seed_sim`. Both mean
+  `walkie_database.seeds.sim` now. The files belong to walkie-agent-ros, so the
+  fixes land there. Its plans under `plans/` are records and keep the old names.
 - walkie-agent-ros's `scripts/chula-sim.sh` finds the object memory by its start log
   line since its commit `f5d2841`. Before that commit it tested for
   `walkie_database/object_memory.py`, which no longer exists. So this layout must not
