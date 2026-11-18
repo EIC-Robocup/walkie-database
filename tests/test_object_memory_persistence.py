@@ -6,10 +6,10 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_object_memory import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
+from test_object_memory_fusion import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
 
-from walkie_database.object_memory import ANCHOR, MOVABLE, Maintenance, MergeConfig, ObjectMemory
-from walkie_database.object_memory_store import load_tracks, save, surface_key
+from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Maintenance, MergeConfig, ObjectMemory
+from walkie_database.object_memory.persistence import load_tracks, save, surface_key
 from walkie_database.objects import search_object_vectors
 from walkie_database.queries import ObjectRepository
 from walkie_database.scene import relations, set_room_shape
@@ -46,7 +46,7 @@ def table_points(seed=0):
 
 def run(memory, store, stamps, detections_at):
     """Add one array per stamp, then one round of upkeep and a save, as the node's timer does."""
-    from walkie_database.object_memory import Maintenance
+    from walkie_database.object_memory.fusion import Maintenance
 
     for stamp in stamps:
         memory.add(detections_at(stamp))
@@ -100,7 +100,7 @@ def test_nothing_changed_writes_nothing(store):
     memory = ObjectMemory(CONFIG)
     run(memory, store, [1.0, 2.0], lambda t: [seen(blob((1.0, 0.5, 0.8), (0.08, 0.08, 0.1), seed=int(t)), stamp=t)])
     changes = store.total_changes
-    from walkie_database.object_memory import Maintenance
+    from walkie_database.object_memory.fusion import Maintenance
 
     assert save(store, memory, Maintenance(), map_id=MAP).updated == []
     assert store.total_changes == changes
@@ -224,8 +224,8 @@ def test_a_vector_stored_without_its_weight_loads_as_one_detection(store, cup_ve
 
 
 def test_a_failed_save_changes_nothing_and_the_retry_writes_everything_once(store, monkeypatch):
-    import walkie_database.object_memory_store as memory_store
-    from walkie_database.object_memory import Maintenance
+    from walkie_database.object_memory import persistence
+    from walkie_database.object_memory.fusion import Maintenance
 
     memory = ObjectMemory(CONFIG)
     points = blob((1.0, 0.5, 0.8), (0.08, 0.08, 0.1))
@@ -247,7 +247,7 @@ def test_a_failed_save_changes_nothing_and_the_retry_writes_everything_once(stor
     def fail(*args, **kwargs):
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(memory_store, "_write_relations", fail)
+    monkeypatch.setattr(persistence, "_write_relations", fail)
     with pytest.raises(sqlite3.OperationalError):
         save(store, memory, maintenance, map_id=MAP)
     assert (new.object_id, new.dirty, len(new.sightings)) == (None, True, sightings)

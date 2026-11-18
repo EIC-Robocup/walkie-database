@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from seed_helpers import anchor, anchors_document, map_id_of, rooms_document, seed_argv, write_map_folder
 
-from walkie_database.object_memory import ANCHOR, MapDetection, MergeConfig
+from walkie_database.object_memory.fusion import ANCHOR, MapDetection, MergeConfig
 from walkie_database.seeds import build
 from walkie_database.store.connection import connect
 

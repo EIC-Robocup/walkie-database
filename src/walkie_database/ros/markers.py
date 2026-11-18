@@ -28,7 +28,7 @@ from sensor_msgs.msg import PointCloud2, PointField
 from std_msgs.msg import ColorRGBA, Header
 from visualization_msgs.msg import Marker, MarkerArray
 
-from walkie_database.object_memory import ANCHOR, Track
+from walkie_database.object_memory.fusion import ANCHOR, Track
 
 _TEXT_HEIGHT = 0.08
 _BOX_ALPHA = {ANCHOR: 0.15, "movable": 0.45}

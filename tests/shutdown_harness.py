@@ -26,8 +26,8 @@ import rclpy
 from rclpy._rclpy_pybind11 import RCLError
 
 from walkie_database import node as database_node
-from walkie_database import object_memory_store
-from walkie_database.object_memory import MapDetection
+from walkie_database.object_memory import persistence
+from walkie_database.object_memory.fusion import MapDetection
 
 markers, mode = Path(sys.argv[1]), sys.argv[2]
 node_arguments = sys.argv[sys.argv.index("--") + 1 :]
@@ -55,14 +55,14 @@ def hooked_start_memory(self) -> None:
 database_node.DatabaseNode._start_memory = hooked_start_memory
 
 if mode == "save":
-    save = object_memory_store.save
+    save = persistence.save
 
     def slow_save(*args, **kwargs):
         (markers / "saving").touch()
         time.sleep(1.5)
         return save(*args, **kwargs)
 
-    object_memory_store.save = slow_save
+    persistence.save = slow_save
 elif mode == "race":
     try_shutdown = rclpy.try_shutdown
 

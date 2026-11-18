@@ -50,7 +50,8 @@ source_modules = [
     "walkie_database.geometry",
     "walkie_database.maps",
     "walkie_database.object_memory",
-    "walkie_database.object_memory_store",
+    "walkie_database.object_memory.fusion",
+    "walkie_database.object_memory.persistence",
     "walkie_database.objects",
     "walkie_database.people",
     "walkie_database.queries",
@@ -94,7 +95,7 @@ source_modules = [
     "walkie_database.ros.vision_input",
     "walkie_database.ros.frames",
     "walkie_database.ros.markers",
-    "walkie_database.object_memory",
+    "walkie_database.object_memory.fusion",
 ]
 forbidden_modules = [
     "sqlite3",
@@ -109,7 +110,7 @@ forbidden_modules = [
     "walkie_database.scene",
     "walkie_database.events",
     "walkie_database.queries",
-    "walkie_database.object_memory_store",
+    "walkie_database.object_memory.persistence",
     "walkie_database.demo",
     "walkie_database.seeds.build",
     "walkie_database.seeds.sim",

@@ -82,8 +82,8 @@ The code is in four modules, all under `src/walkie_database/`:
 | Module | What it does |
 | ------ | ------------ |
 | `ros/vision_input.py` | Checks an array, and turns a checked array into map-frame detections. The node and the replay tool both call it |
-| `object_memory.py` | Matching, merging and upkeep, with no ROS and no SQL |
-| `object_memory_store.py` | Saves tracks, surfaces and relations, and loads them at start |
+| `object_memory/fusion.py` | Matching, merging and upkeep, with no ROS and no SQL |
+| `object_memory/persistence.py` | Saves tracks, surfaces and relations, and loads them at start |
 | `ros/markers.py` | The `MarkerArray` and the `PointCloud2` |
 
 ### 1. Receive detections
@@ -346,7 +346,7 @@ depth later confirm it, and it goes as a ghost once unseen
 ### 6. Save
 
 After each round, the confirmed tracks that changed are written in one transaction
-(`object_memory_store.save`):
+(`object_memory.persistence.save`):
 
 | What | Where |
 | ---- | ----- |
@@ -424,7 +424,7 @@ All are read-only, and read once at start in memory mode.
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
-`object_memory.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
+`object_memory/fusion.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
 `spot_views`, `move_gap_s` and `settle_s`. The replay tool can override every field.
 `MergeConfig` refuses a negative or non-finite `move_gap_s` or `settle_s`, either of
 which could turn forgetting off without a word. 0 is allowed for both: a

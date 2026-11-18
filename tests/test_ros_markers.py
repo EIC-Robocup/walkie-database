@@ -5,7 +5,7 @@ import pytest
 from builtin_interfaces.msg import Time
 from visualization_msgs.msg import Marker
 
-from walkie_database.object_memory import ANCHOR, MOVABLE, Box, Track
+from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Box, Track
 from walkie_database.ros.markers import marker_array
 
 

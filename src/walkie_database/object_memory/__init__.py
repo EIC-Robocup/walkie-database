@@ -1,0 +1,1 @@
+"""Detections to remembered objects: fusion keeps the tracks in RAM and merges them, with no ROS and no SQL; persistence saves and loads the tracks, and decides at save time which object is on which surface."""

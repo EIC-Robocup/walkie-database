@@ -194,8 +194,8 @@ where it stood.
   relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
 The three cloud rules accept eleven costs. Each one is a strict expected failure:
-the last in `tests/test_object_memory_store.py`, the others in
-`tests/test_object_memory.py`. Only the first four come from the rules. The other
+the last in `tests/test_object_memory_persistence.py`, the others in
+`tests/test_object_memory_fusion.py`. Only the first four come from the rules. The other
 seven fail with the rule from before them too, kept in
 `tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix them:
 

@@ -14,9 +14,9 @@ import sys
 
 import numpy as np
 import pytest
-from test_object_memory import CAMERA, blob, facing, seen, unit
+from test_object_memory_fusion import CAMERA, blob, facing, seen, unit
 
-from walkie_database import object_memory as current
+from walkie_database.object_memory import fusion as current
 
 REFERENCE = pathlib.Path(__file__).resolve().parent / "fixtures" / "object_memory_0b6177d.py"
 

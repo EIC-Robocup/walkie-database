@@ -6,6 +6,7 @@ its graph from the walkie_database that the import system finds, which PYTHONPAT
 point at another checkout, so the first test pins it to this tree.
 """
 
+import ast
 import importlib.util
 import tomllib
 from pathlib import Path
@@ -73,6 +74,23 @@ def test_the_ros_contract_forbids_every_ros_package_the_code_imports():
     }
     assert "rclpy" in ros
     assert ros <= set(contract("ros-stays-in-the-adapters")["forbidden_modules"])
+
+
+def test_every_package_init_holds_at_most_a_docstring():
+    # Python runs a package's __init__ before any module in it, and the contracts on a
+    # module do not cover its parents' inits: a re-export there would make every import
+    # of, say, object_memory.fusion load the store and sqlite3 with all contracts kept.
+    inits = sorted((SRC / "walkie_database").rglob("__init__.py"))
+    assert len(inits) > 1
+    for init in inits:
+        body = ast.parse(init.read_text(encoding="utf-8"), filename=str(init)).body
+        docstring_only = (
+            len(body) == 1
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        )
+        assert body == [] or docstring_only, f"{init.relative_to(ROOT)} holds more than a docstring"
 
 
 def test_a_broken_contract_fails_with_the_chain(tmp_path, monkeypatch):

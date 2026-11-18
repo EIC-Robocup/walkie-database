@@ -1467,6 +1467,7 @@ accuracy and query latency under load. No fake test stands in for these.
 | Rooms, surfaces, the catalogue and relations | `src/walkie_database/scene.py`   | Yes    |
 | The task's log                    | `src/walkie_database/events.py`             | Yes    |
 | Retried writes                    | `src/walkie_database/store/ledger.py`       | Yes    |
+| The object memory                 | `src/walkie_database/object_memory/fusion.py`, `persistence.py` | Yes |
 | The map identity helper           | `src/walkie_map_id.py`                      | Yes    |
 | The map folder and the gate       | `src/walkie_database/maps.py`               | Yes    |
 | The seed tools                    | `src/walkie_database/seeds/build.py`, `sim.py`, `mujoco_furniture.py` | Yes |

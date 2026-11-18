@@ -65,11 +65,11 @@ exists. A seeded store's anchors are stamped once, on the first clock sample.
 Memory mode also takes the arrays on the ``objects_topic`` parameter's topic. It
 checks and counts each one. A valid array's points go to the map frame with TF at
 the array's exact stamp, and the object memory merges them into objects
-(``walkie_database.object_memory``). An array with no transform at its stamp is
+(``walkie_database.object_memory.fusion``). An array with no transform at its stamp is
 counted and dropped. Every ``merge_period_s`` the memory denoises, boxes and
 deduplicates its objects, measures the anchors' top surfaces, and writes the
 confirmed objects and their ``on`` relations in one transaction
-(``walkie_database.object_memory_store``). ``confirm_views``, ``anchor_labels``,
+(``walkie_database.object_memory.persistence``). ``confirm_views``, ``anchor_labels``,
 ``ignore_labels``, ``match_distance``, ``other_label_similarity``,
 ``slab_thickness`` and ``recent_views`` tune the merging (docs/architecture/object-memory.md#parameters). On shutdown it saves
 once more. Without memory mode there is no subscription, and the services that
@@ -123,7 +123,7 @@ from walkie_database_msgs.srv import (
 )
 from walkie_vision_msgs.msg import ObjectDetectionArray
 
-from walkie_database import object_memory_store, people
+from walkie_database import people
 from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.events import NewEvent
 from walkie_database.geometry import FramePose
@@ -135,7 +135,8 @@ from walkie_database.maps import (
     check_store,
     read_map_folder,
 )
-from walkie_database.object_memory import (
+from walkie_database.object_memory import persistence
+from walkie_database.object_memory.fusion import (
     DEFAULT_ANCHOR_LABELS,
     DEFAULT_IGNORED_LABELS,
     Maintenance,
@@ -279,7 +280,7 @@ class DatabaseNode(Node):
         # The only way a query handler reaches the store (ADR-0021).
         self._objects: ObjectRepository | None = None
         self._snapshot_publisher = None
-        # The object memory, in memory mode only (walkie_database.object_memory).
+        # The object memory, in memory mode only (walkie_database.object_memory.fusion).
         self._memory: ObjectMemory | None = None
         # Merges of stored objects that the next save must write as tombstones.
         self._maintenance = Maintenance()
@@ -422,9 +423,9 @@ class DatabaseNode(Node):
             anchor_labels=tuple(anchors),
             ignore_labels=tuple(ignored),
         )
-        tracks = object_memory_store.load_tracks(self.conn, self._map_id_parameter(), config)
+        tracks = persistence.load_tracks(self.conn, self._map_id_parameter(), config)
         self._memory = ObjectMemory(config, tracks)
-        self._relations = object_memory_store.load_relations(self.conn, self._map_id_parameter())
+        self._relations = persistence.load_relations(self.conn, self._map_id_parameter())
         self.get_logger().info(f"The object memory starts with {_count(len(tracks), 'object')}.")
         self._markers_publisher = self.create_publisher(MarkerArray, "~/objects/markers", _SNAPSHOT_QOS)
         self._cloud_publisher = self.create_publisher(PointCloud2, "~/objects/cloud", _SNAPSHOT_QOS)
@@ -455,7 +456,7 @@ class DatabaseNode(Node):
         result = self._memory.maintain(now)
         self._maintenance.merged.extend(result.merged)
         try:
-            saved = object_memory_store.save(
+            saved = persistence.save(
                 self.conn, self._memory, self._maintenance, map_id=self._map_id_parameter()
             )
         except (sqlite3.Error, ValueError, Refused) as e:

@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from walkie_database.object_memory import (
+from walkie_database.object_memory.fusion import (
     ANCHOR,
     MOVABLE,
     Box,

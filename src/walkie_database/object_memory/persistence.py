@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from walkie_database.geometry import yaw_of
-from walkie_database.object_memory import ANCHOR, MOVABLE, Box, Maintenance, MergeConfig, ObjectMemory, Track
+from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Box, Maintenance, MergeConfig, ObjectMemory, Track
 from walkie_database.objects import (
     OBJECT,
     NewObject,
@@ -254,7 +254,7 @@ def _write_top_surface(conn: sqlite3.Connection, object_id: int, box: Box, z: fl
     """Give an anchor the memory made a measured top surface at height *z*, or move the one it has.
 
     The outline is the box's footprint. *z* is the densest high layer of the anchor's
-    points (``object_memory.surface_height``), not the box top, which the things
+    points (``fusion.surface_height``), not the box top, which the things
     standing on the anchor push up.
     """
     require_transaction(conn, "_write_top_surface")

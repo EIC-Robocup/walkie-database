@@ -30,7 +30,7 @@ from vision_msgs.msg import BoundingBox2D
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
 from walkie_database.errors import Rejected
-from walkie_database.object_memory import MapDetection, rotation_matrix
+from walkie_database.object_memory.fusion import MapDetection, rotation_matrix
 
 MAX_ARRAY_AGE_S = 1.0
 MAX_FUTURE_S = 0.005

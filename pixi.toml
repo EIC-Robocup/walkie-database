@@ -28,7 +28,7 @@ ros-jazzy-tf2-ros = ">=0.36.23,<0.37"
 # loading only.
 pyyaml = ">=6.0.3,<7"
 # The object memory's point matching (scipy's cKDTree) and denoising
-# (scikit-learn's DBSCAN), in walkie_database.object_memory.
+# (scikit-learn's DBSCAN), in walkie_database.object_memory.fusion.
 scipy = ">=1.18.1,<2"
 scikit-learn = ">=1.9.1,<2"
 # The sqlite-vec extension (vec0 vector tables) and its Python loader.

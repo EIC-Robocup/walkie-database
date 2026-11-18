@@ -51,8 +51,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from walkie_database.errors import Rejected  # noqa: E402
-from walkie_database.object_memory import ANCHOR, MOVABLE, Maintenance, MapDetection, MergeConfig, ObjectMemory  # noqa: E402
-from walkie_database.object_memory_store import load_relations, load_tracks, save  # noqa: E402
+from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Maintenance, MapDetection, MergeConfig, ObjectMemory  # noqa: E402
+from walkie_database.object_memory.persistence import load_relations, load_tracks, save  # noqa: E402
 from walkie_database.objects import OBJECT  # noqa: E402
 from walkie_database.ros.vision_input import check_observation, map_detections, stamp_seconds  # noqa: E402
 from walkie_database.store.connection import connect, transaction  # noqa: E402
