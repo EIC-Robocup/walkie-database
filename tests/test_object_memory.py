@@ -1717,6 +1717,18 @@ def test_one_stray_detection_at_the_vacated_spot_moves_neither_the_box_nor_the_c
     assert track.points[:, 1].min() < -1.40  # the place where the bottle stands is still in the cloud
 
 
+def test_one_stray_detection_at_the_vacated_spot_while_a_move_settles_is_forgotten_with_it():
+    """The same camera sees one mask at the old place 1 s after the move, and the bottle stays at the new one."""
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [THERE] * 3, stamp)
+    stamp = settle(memory, [HERE], stamp)
+    settle(memory, [THERE] * SETTLED, stamp)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
+    assert track.points[:, 1].max() < -1.37
+
+
 def test_an_agreed_move_drops_the_old_place_and_an_unlike_object_there_starts_its_own_track():
     """A second bottle at the vacated spot, while the first stays in view, looks unlike it (cosine 0.8)."""
     rng = np.random.default_rng(7)

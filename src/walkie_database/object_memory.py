@@ -745,7 +745,8 @@ class ObjectMemory:
         Its cloud keeps the place it left until the move settles: the spot comes from
         the arrival's viewpoint, reaches ``spot_views``, is not apart from the spot it
         arrived at, and its newest view comes ``settle_s`` after the arrival. Then the
-        cloud is only the views since the arrival, and the place it left is forgotten.
+        cloud is only the views since the arrival that are not apart from the spot,
+        and the place it left is forgotten, with any stray view of it during the wait.
         An object put back before then still matches its place. Another viewpoint, or
         a lone stray view, never settles a move. When the arrival's viewpoint sees the
         object at another place without a move, as when it is put back after more than
@@ -773,7 +774,10 @@ class ObjectMemory:
                 )
                 if seen_there and not _apart(arrival.views, views):
                     if max(view.stamp for view in views) - arrival.stamp >= self.config.settle_s:
-                        track.recent = [view for view in track.recent if view.stamp >= arrival.stamp]
+                        track.recent = [
+                            view for view in track.recent
+                            if view.stamp >= arrival.stamp and not _apart([view], views)
+                        ]
                         points = np.vstack([view.points for view in track.recent])
                         track.arrival = None
                 elif seen_there:
