@@ -1193,6 +1193,25 @@ def test_a_bottle_held_up_aside_longer_than_settle_s_and_put_straight_back_stays
     assert len(memory.tracks) == 1
 
 
+def test_a_bottle_lifted_straight_up_and_held_then_set_back_stays_one_track_boxed_on_its_place():
+    """The hand lifts it 0.15 m, then 0.30 m, and holds it there longer than settle_s.
+
+    Seen from the side, the lifted bottle lies apart from its place, but seen from above
+    it lies on it. Only horizontal boxes that do not overlap show a move, so the cloud
+    keeps the place, and the bottle set back joins it.
+    """
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [(HERE[0], HERE[1], 1.05)] * 3, stamp)
+    stamp = settle(memory, [(HERE[0], HERE[1], 1.20)] * 3, stamp)
+    [track] = memory.tracks
+    assert track.box.center[2] == pytest.approx(1.20, abs=0.015)  # the box follows the hand
+    stamp = settle(memory, [(HERE[0], HERE[1], 1.20)] * (SETTLED - 3), stamp)
+    settle(memory, [HERE] * 3, stamp)
+    assert memory.tracks == [track]
+    assert track.box.center == pytest.approx(HERE, abs=0.015)
+
+
 @pytest.mark.xfail(strict=True, reason="a move is seen only when the new place comes within move_gap_s (10 s) "
                                        "of the old one, so a bottle set down 30 s later keeps its old place")
 def test_a_bottle_picked_up_and_set_down_later_forgets_where_it_stood():
