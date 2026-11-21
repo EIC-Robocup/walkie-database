@@ -83,7 +83,10 @@ An anchor keeps the box of its whole cloud and its box match, and a fixed track 
 box it was seeded with. `recent_views:=0` on the node restores the old box, cloud and
 match for every track. `move_gap_s` and `settle_s` are fields of `MergeConfig`, as
 `spot_views` and `spot_distance` are, and not node parameters. The replay overrides
-them with `--set`.
+them with `--set`. `MergeConfig` refuses a negative or non-finite value of either:
+a negative or NaN `move_gap_s`, or a NaN `settle_s`, would turn forgetting off
+without a word. 0 is allowed: a `move_gap_s` of 0 never sees a move, and a
+`settle_s` of 0 forgets the place left at the upkeep that sees the move.
 
 The thresholds come from the robot's own store, with the camera still: a still
 object's centre lay within 0.006 m of the median of its five previous detections

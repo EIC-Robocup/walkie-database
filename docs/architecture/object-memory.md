@@ -400,6 +400,10 @@ A value out of range stops the start. The other constants, such as the voxel siz
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
 `object_memory.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
 `spot_views`, `move_gap_s` and `settle_s`. The replay tool can override every field.
+`MergeConfig` refuses a negative or non-finite `move_gap_s` or `settle_s`, either of
+which could turn forgetting off without a word. 0 is allowed for both: a
+`move_gap_s` of 0 never sees a move, and a `settle_s` of 0 forgets the place left at
+the upkeep that sees the move.
 
 ## What other programs see
 
