@@ -89,13 +89,14 @@ def run_random_scenario(module, seed, config, *, movable):
     return digests
 
 
-# Seeds 1 to 5 of each agreed too when the change was made. They take about 40 s more.
+# All twelve cases take about 90 s together.
+@pytest.mark.parametrize("seed", range(6))
 @pytest.mark.parametrize("movable", [True, False], ids=["movable with recent_views 0", "anchors"])
-def test_without_recent_views_and_for_anchors_the_old_rule_holds_byte_for_byte(reference, movable):
+def test_without_recent_views_and_for_anchors_the_old_rule_holds_byte_for_byte(reference, movable, seed):
     # Movable scenarios with recent_views 0; anchor-only scenarios with the default config.
     configs = [m.MergeConfig(recent_views=0) if movable else m.MergeConfig() for m in (reference, current)]
-    assert run_random_scenario(current, 0, configs[1], movable=movable) == run_random_scenario(
-        reference, 0, configs[0], movable=movable
+    assert run_random_scenario(current, seed, configs[1], movable=movable) == run_random_scenario(
+        reference, seed, configs[0], movable=movable
     )
 
 
