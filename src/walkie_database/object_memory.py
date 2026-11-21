@@ -752,8 +752,8 @@ class ObjectMemory:
         apart from the spot it arrived at, and its newest view comes ``settle_s``
         after the arrival. Then the cloud is only the views since the arrival that are
         not apart from the spot, and the place it left is forgotten, with any stray
-        view of it during the wait. Views from another viewpoint since the arrival,
-        which its localization can put apart from the spot, are dropped with them. An
+        view of it during the wait. Views from another viewpoint since the arrival
+        that its localization puts apart from the spot are dropped with them. An
         object put back before then still matches its place. Another viewpoint, or a
         lone stray view, never settles a move. The one exception is a move seen with no
         known camera, whose arrival shares every viewpoint, so any viewpoint settles
@@ -958,8 +958,9 @@ class ObjectMemory:
             # The merged track keeps either track's waiting move, the newer when both
             # have one. When the older came from another viewpoint, that viewpoint can no
             # longer settle it, and the place it saw the object leave stays in the cloud
-            # (ADR-0032). The other track's views settle the kept move only as the
-            # track's own would: from the arrival's viewpoint, at the arrival's spot.
+            # until the newer move settles (ADR-0032). The other track's views settle the
+            # kept move only as the track's own would: from the arrival's viewpoint, at
+            # the arrival's spot.
             arrivals = [arrival for arrival in (winner.arrival, loser.arrival) if arrival is not None]
             winner.arrival = max(arrivals, key=lambda arrival: arrival.stamp, default=None)
         winner.dirty = True

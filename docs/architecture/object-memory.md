@@ -268,8 +268,8 @@ Every `merge_period_s` (2 s), the node runs one round:
    straight back still matches its place. Then the cloud keeps only the detections
    since the arrival that are not apart from the spot, and the place it left is
    forgotten, with any stray detection of it during the wait. Another viewpoint's
-   detections since the arrival, which its localization can put apart from the
-   spot, are dropped too. Another viewpoint, or one stray detection, never settles a
+   detections since the arrival that its localization puts apart from the spot
+   are dropped too. Another viewpoint, or one stray detection, never settles a
    move. The exception is a move seen with no camera position, which any viewpoint
    settles; the node's intake always gives one, so only a direct caller of the
    memory meets it. When the arrival's viewpoint sees the object at an agreed spot
@@ -572,8 +572,9 @@ explains the output.
   neither holds `spot_views` of both places. A restart while a move waits for
   `settle_s` loses the move, and the cloud keeps the place left as well. A second
   object set down at the old place then joins the track. When two tracks that each
-  wait on a move merge, only the newer move waits on, so the place the older one's
-  viewpoint saw the object leave stays in the cloud when that viewpoint differs. An
+  wait on a move merge, only the newer move waits on, so when the older one's
+  viewpoint differs, the place it saw the object leave stays in the cloud until the
+  newer move settles. An
   object moved further than `match_distance` from its cloud becomes a new object,
   and the old one stays where it was: only an unconfirmed track ages out.
 - **Four cases split an object.** A still object whose localization drifts round a

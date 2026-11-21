@@ -1802,7 +1802,8 @@ def test_a_bottle_moved_in_front_of_two_alternating_cameras_forgets_where_it_sto
 
 @pytest.mark.xfail(strict=True, reason="a merge keeps only the newer of two waiting moves, so when the older one came "
                                        "from another viewpoint, that viewpoint never settles its own move, and the "
-                                       "place it saw the bottle leave stays in the cloud")
+                                       "place it saw the bottle leave stays in the cloud until the newer move "
+                                       "settles")
 def test_a_merged_track_forgets_where_it_stood_once_the_camera_that_saw_its_older_move_watches_it_settle():
     """Built as test_a_merged_track_keeps_the_newer_of_two_waiting_moves, but seen by two cameras.
 

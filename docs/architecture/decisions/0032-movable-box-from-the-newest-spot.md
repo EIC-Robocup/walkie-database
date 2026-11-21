@@ -71,8 +71,8 @@ keep it so:
     the arrival, and its newest view comes `settle_s` (5 s) after the arrival.
     Then the cloud is rebuilt from the recent views since the arrival that are
     not apart from the spot, and the old place is forgotten, with any stray view
-    of it during the wait. Views from another viewpoint since the arrival, which
-    its localization can put apart from the spot, are dropped too. A person who
+    of it during the wait. Views from another viewpoint since the arrival that
+    its localization puts apart from the spot are dropped too. A person who
     lifts a bottle to look at it and puts it straight back, or a hand that lifts
     it and sets it down again, does so within a few seconds. The old place still
     matches when it comes back, so it stays one track.
@@ -210,8 +210,8 @@ seven fail with the rule from before them too, kept in
   it was held. The waiting move has no time bound, so that visit settles it, and the
   cloud forgets the place the bottle stands. Once the localization corrects, the
   bottle there starts a second track. Bounding the wait by `move_gap_s` would also
-  stop a real move from settling whenever the robot looks away during `settle_s`,
-  and both cases are rare.
+  stop a real move from settling when the robot looks away from the spot for longer
+  than `move_gap_s` during the wait, and both cases are rare.
 - A settle drops the views another viewpoint had of the object since the arrival
   when its localization puts them apart from the settled spot, so that viewpoint's
   next view can start a second track. In the test, a second stop 0.4 m from the
@@ -221,9 +221,10 @@ seven fail with the rule from before them too, kept in
   holds them as it holds the spot.
 - When two tracks that each wait on a move merge, the merged track keeps only the
   newer move. When the older came from another viewpoint, that viewpoint never
-  settles its own move, and the place it saw the bottle leave stays in the cloud,
-  as before this decision. It needs two waiting moves from different viewpoints to
-  merge, and keeping a place is the safe direction.
+  settles its own move, and the place it saw the bottle leave stays in the cloud
+  until the newer move settles, as before this decision. It needs two waiting
+  moves from different viewpoints to merge, and keeping a place is the safe
+  direction.
 - A second bottle set down where a moved one stood, before the moved one has stood
   `settle_s` at its new place, joins it, as before this decision. Without embeddings
   it cannot be told from the first bottle put straight back.
