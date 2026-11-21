@@ -226,7 +226,7 @@ pixi run test tests/test_object_memory.py tests/test_object_memory_store.py \
 | ---- | -------------- |
 | `tests/test_object_memory.py` | Downsampling, boxes and clusters, matching with and without vectors, anchors' names, ignored labels, partial views, confirming, ghosts, slabs, surfaces, duplicates, seeded anchors, moved objects and still objects under drift |
 | `tests/test_object_memory_store.py` | What a save writes, tombstones, a top surface and an `on` relation, a lifted cup losing it, a restart merging into the stored objects, and a moved object after a restart |
-| `tests/test_object_memory_reference.py` | With `recent_views` 0 and for anchors, the memory gives what its copy from before ADR-0032's forgetting gives, to the last byte; a drive past four objects under drift gives as many tracks as that copy |
+| `tests/test_object_memory_reference.py` | With `recent_views` 0 and for anchors, the memory gives what its copy from before ADR-0032's forgetting gives, to the last byte; sampled drives past four objects under drift give as many tracks as that copy |
 | `tests/test_object_memory_node.py` | Arrays to a stored object that `search_objects` finds, a missing transform, one view not being enough, markers and cloud for a late subscriber, and a restarted node |
 | `tests/test_object_markers.py` | The `on` line ends on the anchor's surface, and a relation to an object that is not shown draws nothing |
 | `tests/test_node_shutdown.py` | A second Ctrl-C does not cut the last save short, and Ctrl-C exits 0 when rclpy is already shut down |
