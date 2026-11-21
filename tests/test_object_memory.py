@@ -1800,6 +1800,35 @@ def test_a_bottle_moved_in_front_of_two_alternating_cameras_forgets_where_it_sto
     assert track.points[:, 1].max() < -1.37
 
 
+@pytest.mark.xfail(strict=True, reason="a merge keeps only the newer of two waiting moves, so when the older one came "
+                                       "from another viewpoint, that viewpoint never settles its own move, and the "
+                                       "place it saw the bottle leave stays in the cloud")
+def test_a_merged_track_forgets_where_it_stood_once_the_camera_that_saw_its_older_move_watches_it_settle():
+    """Built as test_a_merged_track_keeps_the_newer_of_two_waiting_moves, but seen by two cameras.
+
+    The second track saw its move from another camera, and the merge keeps that newer
+    move. The first track's camera then watches the bottle where its own move arrived
+    for 12 s.
+    """
+    stored = ObjectMemory()
+    stamp = settle(stored, [HERE] * 10, 1.0)
+    settle(stored, [THERE] * 3, stamp)
+    [first] = stored.tracks
+    first.object_id = 10
+    later = ObjectMemory()
+    side = (0.9, -0.6, 1.2)
+    stamp = settle(later, [THERE] * 10, 20.0, camera=side)
+    stamp = settle(later, [(1.8, -1.54, 0.9)] * 3, stamp, camera=side)
+    [second] = later.tracks
+    second.key = 2  # keys are unique within one memory
+    memory = ObjectMemory(tracks=[first, second])
+    memory.maintain(now=stamp)
+    assert memory.tracks == [first]
+    settle(memory, [THERE] * 2 * SETTLED, stamp)
+    assert first.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
+    assert first.points[:, 1].max() < -1.37
+
+
 # Strays, neighbours and large objects --------------------------------------------------
 
 
