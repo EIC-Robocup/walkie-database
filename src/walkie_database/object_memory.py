@@ -36,8 +36,9 @@ Upkeep (``ObjectMemory.maintain``)
     has also seen it at the spot it arrived at ``settle_s`` after it arrived, its
     cloud is only those detections that lie at the spot, and the place it left is
     forgotten. Until then that place still matches, so an object put straight back
-    stays one track. Views from different viewpoints never forget anything, since
-    their localizations can differ by more than a move.
+    stays one track. Views from different viewpoints never start or settle a
+    forgetting, since their localizations can differ by more than a move, but a
+    settle drops their detections since the arrival that lie apart from the spot.
     An unconfirmed track that has not been seen for
     ``ghost_age_s`` is dropped; and two tracks that overlap and look alike merge,
     after which the merged track is cleaned and measured again in the same round.
@@ -150,7 +151,8 @@ class MergeConfig:
     # from the bottle. The newest viewpoint also holds the localization the robot
     # uses now, so a grasp aims in the frame it moves in. A movable track keeps this
     # many of its newest detections for its box, and forgets the place it left once
-    # one viewpoint has seen it move and it has stayed at the new place (settle_s).
+    # one viewpoint has seen it move and it has stayed at the new place, seen by the
+    # same viewpoint (settle_s).
     # 0 measures the box on the whole cloud, as anchors are, keeps every place in
     # the cloud, and matches by the box around them, as before ADR-0032.
     recent_views: int = 10
@@ -743,19 +745,27 @@ class ObjectMemory:
         and any other track on its denoised cloud. Once the newest viewpoint has seen
         the object move, the track keeps where and when it came to the newest spot
         (``Track.arrival``), and its recent views are only the views since then, so a
-        stray view of the place it left cannot bring that place back into its box.
-        Its cloud keeps the place it left until the move settles: the spot comes from
-        the arrival's viewpoint, reaches ``spot_views``, is not apart from the spot it
-        arrived at, and its newest view comes ``settle_s`` after the arrival. Then the
-        cloud is only the views since the arrival that are not apart from the spot,
-        and the place it left is forgotten, with any stray view of it during the wait.
-        An object put back before then still matches its place. Another viewpoint, or
-        a lone stray view, never settles a move. When the arrival's viewpoint sees the
-        object at another place without a move, as when it is put back after more than
-        ``move_gap_s``, the move is dropped and the cloud keeps every place. The cloud
-        also takes in the spot's points again, and keeps them and their clusters
-        through the denoising, so the box always stands in the cloud that matches
-        detections. New geometry marks the track dirty, so the next save writes it.
+        stray view of the place it left cannot bring that place back into its box. A
+        merge can add the other track's older views again (:meth:`_absorb`), and the
+        settle drops them. Its cloud keeps the place it left until the move settles:
+        the spot comes from the arrival's viewpoint, reaches ``spot_views``, is not
+        apart from the spot it arrived at, and its newest view comes ``settle_s``
+        after the arrival. Then the cloud is only the views since the arrival that are
+        not apart from the spot, and the place it left is forgotten, with any stray
+        view of it during the wait. Views from another viewpoint since the arrival,
+        which its localization can put apart from the spot, are dropped with them. An
+        object put back before then still matches its place. Another viewpoint, or a
+        lone stray view, never settles a move. The one exception is a move seen with no
+        known camera, whose arrival shares every viewpoint, so any viewpoint settles
+        it; the intake always gives a camera position, so only a direct caller meets
+        it. When the arrival's viewpoint sees the object at another place without a
+        move, as when it is put back after more than ``move_gap_s``, the move is
+        dropped and the cloud keeps every place. A waiting move has no time bound: the
+        arrival's viewpoint settles it whenever it sees the object at the arrival's
+        spot, also on a later visit with another localization. The cloud also takes in
+        the spot's points again, and keeps them and their clusters through the
+        denoising, so the box always stands in the cloud that matches detections. New
+        geometry marks the track dirty, so the next save writes it.
         """
         if track.needs_cleanup and not track.fixed:
             points, spot = track.points, None
@@ -945,8 +955,11 @@ class ObjectMemory:
         winner.sightings.extend(loser.sightings)
         if self._follows_spot(winner):
             winner.recent = self._newest([*winner.recent, *loser.recent])
-            # A move either track saw still waits. The arrival's viewpoint and spot keep
-            # the other track's views from settling it.
+            # The merged track keeps either track's waiting move, the newer when both
+            # have one. When the older came from another viewpoint, that viewpoint can no
+            # longer settle it, and the place it saw the object leave stays in the cloud
+            # (ADR-0032). The other track's views settle the kept move only as the
+            # track's own would: from the arrival's viewpoint, at the arrival's spot.
             arrivals = [arrival for arrival in (winner.arrival, loser.arrival) if arrival is not None]
             winner.arrival = max(arrivals, key=lambda arrival: arrival.stamp, default=None)
         winner.dirty = True
