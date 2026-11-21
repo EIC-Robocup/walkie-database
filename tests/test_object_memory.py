@@ -1178,10 +1178,12 @@ def test_a_bottle_carried_in_front_of_a_still_camera_stays_one_track():
                                   [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9), (1.8, -1.45, 0.9), HERE]],
                          ids=["once", "twice"])
 def test_a_bottle_moved_and_moved_back_in_front_of_a_still_camera_ends_boxed_where_it_started(path):
+    """Back at its place for settle_s, so its cloud forgets every place it was moved to."""
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
-    walk(memory, path, start=stamp)
+    stamp, _ = walk(memory, path[:-1], start=stamp)
+    walk(memory, path[-1:], start=stamp, count=SETTLED)
     [track] = memory.tracks
     assert track.box.center[:2] == pytest.approx(HERE[:2], abs=0.015) and max(track.box.size[:2]) < 0.09
     assert np.linalg.norm(track.points[:, :2] - np.asarray(HERE[:2]), axis=1).max() < 0.06
@@ -1266,7 +1268,7 @@ def test_a_bottle_picked_up_and_set_down_later_forgets_where_it_stood():
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
-    walk(memory, [(1.8, -1.45, 0.9)], start=stamp + 30.0)
+    walk(memory, [(1.8, -1.45, 0.9)], start=stamp + 30.0, count=SETTLED)
     [track] = memory.tracks
     assert track.box.center[:2] == pytest.approx((1.8, -1.45), abs=0.015)
     assert track.points[:, 1].max() < -1.4
