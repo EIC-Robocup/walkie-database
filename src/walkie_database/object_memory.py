@@ -31,9 +31,10 @@ Upkeep (``ObjectMemory.maintain``)
     detections, those from the newest camera viewpoint that agree on where it is
     (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its cloud always
     holds that spot. Once one viewpoint has seen the object leave one place for
-    another within one stay (``move_gap_s``), its recent detections are only those
-    since it came to the newest one. Once it has also been seen there ``settle_s``
-    after it came, its cloud is only those detections, and the place it left is
+    another within one stay (``move_gap_s``), the track keeps where and when it
+    arrived, and its recent detections are only those since. Once that viewpoint
+    has also seen it at the spot it arrived at ``settle_s`` after it arrived, its
+    cloud is only those detections that lie at the spot, and the place it left is
     forgotten. Until then that place still matches, so an object put straight back
     stays one track. Views from different viewpoints never forget anything, since
     their localizations can differ by more than a move.
@@ -176,10 +177,11 @@ class MergeConfig:
     # box still follows it.
     move_gap_s: float = 10.0
     # Seconds. After a move, the cloud keeps the place the object left until the
-    # object has been seen at its newest spot this long after it came there. A
-    # bottle that a person lifts to look at and puts straight back, or that the hand
-    # lifts and sets down again, still matches its place and stays one track. Finite
-    # and at least 0; 0 forgets the place at the upkeep that sees the move.
+    # viewpoint that saw the move has seen the object at the spot it came to this
+    # long after it came there. A bottle that a person lifts to look at and puts
+    # straight back, or that the hand lifts and sets down again, still matches its
+    # place and stays one track. Finite and at least 0; 0 forgets the place at the
+    # upkeep that sees the move.
     settle_s: float = 5.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface

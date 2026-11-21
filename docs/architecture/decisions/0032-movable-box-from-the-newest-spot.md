@@ -29,8 +29,10 @@ memory: each one's time, centre, camera position and downsampled points. At each
 upkeep, its box is measured on its newest spot:
 
 1. Keep the recent views whose camera stood within `viewpoint_distance` (0.05 m)
-   of the newest view's camera. Views without a camera position are kept, and
-   all of them when the newest view has none.
+   of the newest camera: the camera of the newest view that has one. Views
+   without a camera position are kept with any viewpoint, and all views are kept
+   when none has a camera. Views from two known viewpoints are never kept
+   together, also when the newest view has no camera.
 2. Group each kept view with the views whose centres lie within `spot_distance`
    (0.04 m) of its own.
 3. Take the newest view whose group has at least `spot_views` (3) views. If no
@@ -58,15 +60,29 @@ keep it so:
       A robot that comes back to the same pose later carries another localization,
       which can put a still object a spot away from where the last visit saw it.
 
-    Then the recent views keep only the views since the spot's oldest, from any
-    viewpoint. A stray view of the old place cannot bring it back into the box
-    later. The cloud waits: it keeps the old place until the spot's newest view
-    comes `settle_s` (5 s) after the spot's oldest. Then it is rebuilt from the
-    recent views since the spot's oldest, and the old place is forgotten. A person
-    who lifts a bottle to look at it and puts it straight back, or a hand that
-    lifts it and sets it down again, does so within a few seconds. The old place
-    still matches when it comes back, so it stays one track. A move seen again
-    before then starts the wait again from the newest spot. Views from different
+    Then the track keeps the move's arrival, in memory only: the time of the
+    spot's oldest view, the viewpoint that saw the move, and the spot's views.
+    The recent views keep only the views since the arrival, from any viewpoint,
+    so a stray view of the old place cannot bring it back into the box later.
+    The cloud waits. It keeps the old place until the move settles: the spot
+    comes from the arrival's viewpoint, has at least `spot_views` views, is not
+    apart from the spot of the arrival, and its newest view comes `settle_s`
+    (5 s) after the arrival. Then the cloud is rebuilt from the recent views
+    since the arrival that are not apart from the spot, and the old place is
+    forgotten, with any stray view of it during the wait. A person who lifts a
+    bottle to look at it and puts it straight back, or a hand that lifts it and
+    sets it down again, does so within a few seconds. The old place still matches
+    when it comes back, so it stays one track.
+
+    Only the viewpoint that saw the move settles it. A view from another
+    viewpoint, a lone stray view, or a later spot elsewhere never does: each
+    could forget a place the object never left. A move seen again replaces the
+    arrival, and starts the wait again from the newest spot. When the arrival's
+    viewpoint sees the object at an agreed spot apart from the arrival's, with no
+    move, the arrival is dropped and the cloud keeps every place, as when no move
+    is seen. That is a bottle put back, or set down elsewhere, more than
+    `move_gap_s` after the move. When two tracks merge, the merged track keeps
+    the arrival of either, the newer when both have one. Views from different
     viewpoints never forget anything, because their localizations can differ by
     more than a move: a still object seen while the robot drives keeps every view
     in its cloud.
@@ -106,8 +122,8 @@ where it stood.
 - A box from one viewpoint holds only the side that faces the camera. Its depth is
   short, and its centre lies toward the camera by up to half the object's depth,
   about 0.02 m for a bottle.
-- After a move seen from one viewpoint, and `settle_s` at the new place, the cloud
-  holds only the new place. `/walkie_database/objects/cloud` and `get_object` with
+- After a move seen from one viewpoint, and `settle_s` at the new place seen from
+  the same viewpoint, the cloud holds only the new place. `/walkie_database/objects/cloud` and `get_object` with
   `include_cloud` show only it. A second bottle set down where the first one stood
   is another object once the first has moved out of `match_distance` of it and
   stood `settle_s` at its new place. Before then, it joins the first, as a bottle
@@ -145,10 +161,13 @@ where it stood.
 - An object moved further than `match_distance` from its cloud still becomes a new
   track. The old track, once confirmed, stays where it was: only an unconfirmed
   track ages out.
-- The recent views are not stored. A track loaded from the store keeps its stored
-  box until a new detection joins it. It forgets its stored place only once one
-  viewpoint has seen it at both places since the restart, and it has stood
-  `settle_s` at the new one.
+- The recent views and a waiting move's arrival are not stored, so neither
+  survives a restart. A track loaded from the store keeps its stored box until a
+  new detection joins it. It forgets its stored place only once one viewpoint has
+  seen it at both places since the restart, and it has stood `settle_s` at the new
+  one. A restart while a move waits for `settle_s` loses the move, and the cloud
+  keeps the place left. Storing the arrival would need a schema change for a wait
+  of five seconds.
 - With drift, a box reported in the map lies where the newest view puts it, not
   where the object is. A client that drives back to an object after the
   localization has changed should look again first.
@@ -163,10 +182,11 @@ where it stood.
   Without the seed, the replay gives the same score, 23 confirmed tracks and
   relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
-The three cloud rules accept six costs. Each one is a strict expected failure in
-`tests/test_object_memory.py`. Only the first two come from the rules. The other four
-fail with the rule from before them too, kept in
-`tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix them:
+The three cloud rules accept eight costs. Each one is a strict expected failure in
+`tests/test_object_memory.py`, and the last in `tests/test_object_memory_store.py`.
+Only the first two come from the rules. The other six fail with the rule from before
+them too, kept in `tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix
+them:
 
 - A still bottle whose localization drifts round a ring of 0.2 m, and then returns
   inside it, becomes two tracks. A view at the ring's centre lies beyond
@@ -186,6 +206,12 @@ fail with the rule from before them too, kept in
   neither has an embedding, also once the moved one has stood `settle_s` at its new
   place, as before this decision. A quarter of its points lie within
   `match_distance` of the cloud, and with the same label that is enough.
+- A bottle moved in front of two cameras that take turns, further apart than
+  `viewpoint_distance`, keeps its old place in its cloud, as before this decision.
+  The two share the `recent_views` (10) newest detections, so neither holds
+  `spot_views` (3) of both places at once, and no move is seen.
+- A restart while a move waits for `settle_s` keeps the place left in the cloud, as
+  before this decision. The arrival and the recent views are in memory only.
 
 **Follow-ups**
 
