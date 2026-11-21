@@ -414,6 +414,17 @@ def test_a_bottle_set_down_where_a_moved_one_stood_is_another_object():
     assert moved.box.center[:2] == pytest.approx((1.8, -1.6), abs=0.015)
 
 
+@pytest.mark.xfail(strict=True, reason="the moved bottle stood less than settle_s (5 s) at each new place, so its cloud "
+                                       "still holds where it stood first, and a bottle set down there joins it")
+def test_a_bottle_set_down_where_a_moved_one_stood_moments_ago_is_another_object():
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 10)
+    memory.maintain(now=stamp)
+    stamp, _ = walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9)], start=stamp)
+    walk(memory, [HERE], start=stamp)
+    assert len(memory.tracks) == 2
+
+
 @pytest.mark.parametrize(
     ("recent_views", "places", "last"),
     [

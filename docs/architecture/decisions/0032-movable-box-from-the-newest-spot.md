@@ -59,10 +59,17 @@ keep it so:
       which can put a still object a spot away from where the last visit saw it.
 
     Then the recent views keep only the views since the spot's oldest, from any
-    viewpoint, and the cloud is rebuilt from them. A stray view of the old place
-    cannot bring it back later. Views from different viewpoints never forget
-    anything, because their localizations can differ by more than a move: a still
-    object seen while the robot drives keeps every view in its cloud.
+    viewpoint. A stray view of the old place cannot bring it back into the box
+    later. The cloud waits: it keeps the old place until the spot's newest view
+    comes `settle_s` (5 s) after the spot's oldest. Then it is rebuilt from the
+    recent views since the spot's oldest, and the old place is forgotten. A person
+    who lifts a bottle to look at it and puts it straight back, or a hand that
+    lifts it and sets it down again, does so within a few seconds. The old place
+    still matches when it comes back, so it stays one track. A move seen again
+    before then starts the wait again from the newest spot. Views from different
+    viewpoints never forget anything, because their localizations can differ by
+    more than a move: a still object seen while the robot drives keeps every view
+    in its cloud.
 
 - **Keep the spot.** The cloud takes in the spot's points again before it is
   denoised, and keeps them and the clusters they touch. So the box always stands
@@ -74,8 +81,9 @@ keep it so:
 
 An anchor keeps the box of its whole cloud and its box match, and a fixed track the
 box it was seeded with. `recent_views:=0` on the node restores the old box, cloud and
-match for every track. `move_gap_s` is a field of `MergeConfig`, as `spot_views` and
-`spot_distance` are, and not a node parameter. The replay overrides it with `--set`.
+match for every track. `move_gap_s` and `settle_s` are fields of `MergeConfig`, as
+`spot_views` and `spot_distance` are, and not node parameters. The replay overrides
+them with `--set`.
 
 The thresholds come from the robot's own store, with the camera still: a still
 object's centre lay within 0.006 m of the median of its five previous detections
@@ -83,7 +91,9 @@ in 90% of detections, and within 0.023 m in 99%. Detections of one object came
 about 0.46 s apart (median), so three agreeing detections move the box in about
 1.4 s. `move_gap_s` is not measured. A hand carries a bottle to a new place in a few
 seconds, and a robot that drives away and comes back to the same pose takes longer
-than 10 s.
+than 10 s. `settle_s` is not measured either. It is longer than a look at a bottle
+in the hand, and short enough that a bottle set down somewhere new soon forgets
+where it stood.
 
 **Consequences**
 
@@ -93,10 +103,12 @@ than 10 s.
 - A box from one viewpoint holds only the side that faces the camera. Its depth is
   short, and its centre lies toward the camera by up to half the object's depth,
   about 0.02 m for a bottle.
-- After a move seen from one viewpoint, the cloud holds only the new place.
-  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
-  it. A second bottle set down where the first one stood is another object once the
-  first has moved out of `match_distance` of it.
+- After a move seen from one viewpoint, and `settle_s` at the new place, the cloud
+  holds only the new place. `/walkie_database/objects/cloud` and `get_object` with
+  `include_cloud` show only it. A second bottle set down where the first one stood
+  is another object once the first has moved out of `match_distance` of it and
+  stood `settle_s` at its new place. Before then, it joins the first, as a bottle
+  put straight back does.
 - A move that no single viewpoint saw is not told from drift: the robot looked
   away, or came back from elsewhere. The cloud then keeps both places. Matching by
   points keeps the space between them out of the match, but a second object set
@@ -119,7 +131,8 @@ than 10 s.
   track ages out.
 - The recent views are not stored. A track loaded from the store keeps its stored
   box until a new detection joins it. It forgets its stored place only once one
-  viewpoint has seen it at both places since the restart.
+  viewpoint has seen it at both places since the restart, and it has stood
+  `settle_s` at the new one.
 - With drift, a box reported in the map lies where the newest view puts it, not
   where the object is. A client that drives back to an object after the
   localization has changed should look again first.
@@ -131,16 +144,21 @@ than 10 s.
   The `on` relations stayed the same but one: the mug on the coffee table now lies
   1 cm outside the table's outline. The three cloud rules change none of this: the
   replay gives the same 21 objects, boxes and relations with them as without them.
+  Without the seed, the replay gives the same score, 23 confirmed tracks and
+  relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
-The three cloud rules accept four costs. Each one is a strict expected failure in
+The three cloud rules accept five costs. Each one is a strict expected failure in
 `tests/test_object_memory.py`:
 
 - A still bottle whose localization drifts round a ring of 0.2 m, and then returns
   inside it, becomes two tracks. A view at the ring's centre lies beyond
   `match_distance` of every point, and the box no longer matches it.
-- A bottle moved twice in front of a still camera and then put straight back becomes
-  two tracks. Its cloud forgot both places it left, and the first lies 0.30 m from
-  the newest.
+- A bottle held aside, or set down elsewhere, for longer than `settle_s` in front of
+  a still camera, and then put straight back, becomes two tracks when its place lies
+  beyond `match_distance` of where it was held. Its cloud forgot that place.
+- A second bottle set down where a moved one stood, before the moved one has stood
+  `settle_s` at its new place, joins it. Without embeddings it cannot be told from
+  the first bottle put straight back.
 - A bottle picked up and set down more than `move_gap_s` later keeps its old place
   in its cloud, as it did before this decision.
 - A second bottle set down where a moved one stood, 0.15 m from it, joins it when

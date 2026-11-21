@@ -41,7 +41,8 @@ To run it on the simulation, follow
 - **A movable object's box is where it stands now.** Its box holds only the newest
   detections from the camera's current viewpoint that agree on where it is, and its
   cloud always holds them. Once one viewpoint has seen it leave one place for
-  another, its cloud forgets the place it left. It matches by its points, never by
+  another, and it has stood a few seconds at the new one, its cloud forgets the
+  place it left. It matches by its points, never by
   the box around them. A moved bottle's box follows it, and a box from the current
   viewpoint is in the localization the robot moves in
   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
@@ -257,8 +258,11 @@ Every `merge_period_s` (2 s), the node runs one round:
    groups are drift, a nudge or two sides of a large object. And it must end at most
    `move_gap_s` (10 s) before the spot begins: a later visit to the same pose
    carries another localization. When such a group exists, one localization has
-   shown the object at two places. The recent detections and the cloud then keep
-   only those since the spot's oldest, and the place it left is forgotten.
+   shown the object at two places. The recent detections then keep only those since
+   the spot's oldest. The cloud keeps the place it left until the spot's newest
+   detection comes `settle_s` (5 s) after its oldest, so a bottle lifted and put
+   straight back still matches its place. Then the cloud keeps only the detections
+   since the spot's oldest, and the place it left is forgotten.
    Detections from different viewpoints never forget anything, since drift between
    them can be larger than a move. Then the cloud takes in the spot again, and keeps
    it and the clusters it touches, so the box never stands apart from the cloud.
@@ -395,7 +399,7 @@ All are read-only, and read once at start in memory mode.
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
 `object_memory.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
-`spot_views` and `move_gap_s`. The replay tool can override every field.
+`spot_views`, `move_gap_s` and `settle_s`. The replay tool can override every field.
 
 ## What other programs see
 
@@ -522,16 +526,20 @@ explains the output.
   object's depth, about 0.02 m for a bottle. A grasp should allow for it.
 - **A moved object forgets its old place only when one viewpoint saw it move.** Its
   box follows it either way. When one viewpoint saw the object leave a place within
-  `move_gap_s` (10 s), its cloud forgets that place, and
-  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
-  the new one. A move no single viewpoint saw keeps both places in the cloud: the
+  `move_gap_s` (10 s), its cloud forgets that place once the object has stood
+  `settle_s` (5 s) at the new one. Then `/walkie_database/objects/cloud` and
+  `get_object` with `include_cloud` show only the new place. Before then, a second
+  object set down at the old place joins the track, as the first one put straight
+  back would. A move no single viewpoint saw keeps both places in the cloud: the
   robot looked away, came back later, or saw each place from another pose. A second
   object set down at the old place then joins the track. An object moved further
   than `match_distance` from its cloud becomes a new object, and the old one stays
   where it was: only an unconfirmed track ages out.
 - **Two cases split an object.** A still object whose localization drifts round a
-  ring of 0.2 m and then returns inside it becomes two objects. A bottle moved twice
-  and put straight back 0.30 m from its newest place becomes two objects too
+  ring of 0.2 m and then returns inside it becomes two objects. A bottle held aside,
+  or set down elsewhere, for longer than `settle_s` in front of a still camera, and
+  then put straight back further than `match_distance` from where it was held,
+  becomes two objects too
   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 - **Seeded anchors keep their seeded geometry**, even when the camera sees them
   elsewhere.
