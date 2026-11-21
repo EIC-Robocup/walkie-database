@@ -264,6 +264,9 @@ def test_upkeep_boxes_a_changed_track():
 
 CAMERA = (0.4, -0.1, 1.2)
 HERE = (1.8, -1.3, 0.9)
+# Detections a second apart that show a moved bottle at its new place for settle_s,
+# after which its cloud forgets the place it left.
+SETTLED = int(MergeConfig().settle_s) + 1
 
 
 def bottle(center, seed=0) -> np.ndarray:
@@ -303,12 +306,16 @@ def test_a_moved_object_moves_its_box_once_three_detections_agree():
     stamp = watch(memory, [HERE] * 6)
     stamp = watch(memory, [there] * 2, start=stamp)
     assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
-    watch(memory, [there], start=stamp)
+    stamp = watch(memory, [there], start=stamp)
     box = box_of(memory)
     assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
     assert max(box.size[:2]) < 0.1
-    # One camera saw it at both places, so the cloud forgot the one it left.
+    # One camera saw it at both places. The cloud keeps the one it left until the
+    # bottle has stood settle_s at the new one, and then forgets it.
     [track] = memory.tracks
+    assert track.points[:, 1].max() > -1.3
+    watch(memory, [there] * (SETTLED - 3), start=stamp)
+    box_of(memory)
     assert track.points[:, 1].min() < -1.4 and track.points[:, 1].max() < -1.37
 
 
@@ -321,6 +328,9 @@ def test_an_object_moved_past_its_cluster_keeps_its_new_spot_in_its_cloud():
     box = box_of(memory)
     assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
     [track] = memory.tracks
+    assert box.contains(track.points).sum() >= 50
+    stamp = watch(memory, [there] * (SETTLED - 3), start=stamp)
+    box = box_of(memory)
     assert box.contains(track.points, 0.0).mean() > 0.7
     assert track.points[:, 1].max() < -1.4
     # The cloud knows the new spot, so a nudge further on still joins the track.
@@ -328,11 +338,11 @@ def test_an_object_moved_past_its_cluster_keeps_its_new_spot_in_its_cloud():
     assert box_of(memory).center[:2] == pytest.approx((1.8, -1.51), abs=0.015)
 
 
-def walk(memory, places, *, start, cameras=None):
-    """The bottle set down at each place in turn and seen three times there, then an upkeep."""
+def walk(memory, places, *, start, cameras=None, count=3):
+    """The bottle set down at each place in turn and seen *count* times there, then an upkeep."""
     merged = []
     for i, place in enumerate(places):
-        start = watch(memory, [place] * 3, camera=CAMERA if cameras is None else cameras[i], start=start)
+        start = watch(memory, [place] * count, camera=CAMERA if cameras is None else cameras[i], start=start)
         merged += memory.maintain(now=start).merged
     return start, merged
 
@@ -377,8 +387,8 @@ def test_a_moved_object_forgets_the_place_it_left():
     """After one move, the old place weighs no more than beside a bottle that never stood there."""
     there = (1.8, -1.45, 0.9)
     moved, still = ObjectMemory(), ObjectMemory()
-    stamp = watch(moved, [HERE] * 10 + [there] * 3)
-    watch(still, [there] * 13)
+    stamp = watch(moved, [HERE] * 10 + [there] * SETTLED)
+    watch(still, [there] * (10 + SETTLED))
     for memory in (moved, still):
         memory.maintain(now=stamp)
     [track] = moved.tracks
@@ -393,13 +403,14 @@ def test_a_moved_object_forgets_the_place_it_left():
 
 
 def test_a_bottle_set_down_where_a_moved_one_stood_is_another_object():
+    """The moved bottle stood settle_s at each new place, so its cloud forgot the places it left."""
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
-    stamp, _ = walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9)], start=stamp)
+    stamp, _ = walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9)], start=stamp, count=SETTLED)
     [moved] = memory.tracks
     walk(memory, [HERE], start=stamp)
-    assert len(memory.tracks) == 2 and moved.n_detections == 16
+    assert len(memory.tracks) == 2 and moved.n_detections == 10 + 2 * SETTLED
     assert moved.box.center[:2] == pytest.approx((1.8, -1.6), abs=0.015)
 
 
@@ -976,6 +987,8 @@ def test_an_object_slid_round_a_corner_never_absorbs_an_object_in_the_corner():
     for x, y in ((1.80, -1.40), (1.80, -1.50), (1.90, -1.50), (2.00, -1.50), (2.10, -1.50)):
         stamp = watch(memory, [(x, y, 0.9)] * 3, start=stamp)
         merged += memory.maintain(now=stamp).merged
+    stamp = watch(memory, [(2.10, -1.50, 0.9)] * (SETTLED - 3), start=stamp)  # it rests at the last place
+    merged += memory.maintain(now=stamp).merged
     assert merged == [] and memory.tracks == [corner, slid]
     low, high = slid.bounds()
     assert low[0] > 1.85 and high[1] < -1.45  # only the newest places, so not the corner
@@ -1056,7 +1069,7 @@ def test_a_thin_object_moved_twice_leaves_its_first_place():
 
     look(first, 10)
     for y in (-1.4125, -1.5125):
-        look((1.8, y, 0.9125), 3)
+        look((1.8, y, 0.9125), SETTLED)
     [moved] = memory.tracks
     assert moved.box.center[:2] == pytest.approx((1.8, -1.5125), abs=0.015)
     [joined] = look(first, 1)  # a second fork where the first one lay, 0.20 m from it
@@ -1126,9 +1139,8 @@ def test_a_bottle_moved_and_moved_back_in_front_of_a_still_camera_ends_boxed_whe
     assert np.linalg.norm(track.points[:, :2] - np.asarray(HERE[:2]), axis=1).max() < 0.06
 
 
-@pytest.mark.xfail(strict=True, reason="its cloud forgot both places it left, so the bottle put back 0.30 m "
-                                       "from the newest one is beyond match_distance and starts a track of its own")
 def test_a_bottle_moved_twice_then_straight_back_in_front_of_a_still_camera_stays_one_track():
+    """It stood less than settle_s at each new place, so its cloud still holds where it started."""
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
@@ -1139,6 +1151,46 @@ def test_a_bottle_moved_twice_then_straight_back_in_front_of_a_still_camera_stay
     memory.maintain(now=stamp)
     assert len(memory.tracks) == 1
     assert track.box.center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def hold_aside_and_put_back(held, *, phase=0.0) -> ObjectMemory:
+    """A person lifts the bottle, holds it 0.2 m aside and 0.15 m up, and puts it straight back.
+
+    At the robot's pace: a detection every 0.46 s, and upkeep every 2 s from *phase* s on.
+    The bottle is seen once on its way up, *held* times in the hand, which jitters by 0.01
+    m, then not at all for two detections, and eight times back on its place.
+    """
+    rng = np.random.default_rng(5)
+    place, aside = np.asarray(HERE), np.asarray(HERE) + (0.0, -0.2, 0.15)
+    centers = ([place] * 12 + [(place + aside) / 2]
+               + [aside + (*rng.normal(0.0, 0.01, 2), 0.0) for _ in range(held)] + [None] * 2 + [place] * 8)
+    memory = ObjectMemory()
+    stamp, upkeep = 1.0, 1.0 + phase
+    for i, center in enumerate(centers):
+        while upkeep <= stamp:
+            memory.maintain(now=upkeep)
+            upkeep += 2.0
+        if center is not None:
+            memory.add([seen(round_bottle(center, seed=i), label="bottle", stamp=stamp, camera=CAMERA)])
+        stamp += 0.46
+    memory.maintain(now=stamp)
+    return memory
+
+
+@pytest.mark.parametrize("phase", [0.0, 0.5, 1.0, 1.5])
+def test_a_bottle_held_up_aside_and_put_straight_back_stays_one_track_boxed_on_its_place(phase):
+    """Held for about 1.8 s, less than settle_s: its cloud still holds its place when it comes back."""
+    memory = hold_aside_and_put_back(4, phase=phase)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(HERE[:2], abs=0.015)
+    assert min(track.box.size[:2]) <= 0.078 and max(track.box.size[:2]) < 0.09
+
+
+@pytest.mark.xfail(strict=True, reason="held longer than settle_s (5 s) after one camera saw it move, so its cloud "
+                                       "forgot its place, which lies beyond match_distance of where the hand held it")
+def test_a_bottle_held_up_aside_longer_than_settle_s_and_put_straight_back_stays_one_track():
+    memory = hold_aside_and_put_back(14)
+    assert len(memory.tracks) == 1
 
 
 @pytest.mark.xfail(strict=True, reason="a move is seen only when the new place comes within move_gap_s (10 s) "
@@ -1173,7 +1225,7 @@ def test_a_restarted_object_seen_from_a_still_camera_follows_after_three_views()
 def test_a_stored_bottle_loaded_without_recent_views_forgets_its_place_once_a_still_camera_sees_it_move():
     track = stored_bottle(seeds=10, detections=10, last_seen=10.0)
     memory = ObjectMemory(tracks=[track])
-    walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9)], start=20.0)
+    walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9)], start=20.0, count=SETTLED)
     assert memory.tracks == [track]
     assert track.box.center[:2] == pytest.approx((1.8, -1.6), abs=0.015)
     assert track.points[:, 1].max() < -1.55
@@ -1183,7 +1235,7 @@ def test_from_another_viewpoint_a_bottle_put_where_a_moved_one_stood_is_another_
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
-    stamp, _ = walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.60, 0.9), (1.8, -1.75, 0.9)], start=stamp)
+    stamp, _ = walk(memory, [(1.8, -1.45, 0.9), (1.8, -1.60, 0.9), (1.8, -1.75, 0.9)], start=stamp, count=SETTLED)
     [moved] = memory.tracks
     stamp = watch(memory, [HERE] * 3, camera=(0.9, -0.6, 1.2), start=stamp)
     memory.maintain(now=stamp)
@@ -1514,7 +1566,7 @@ def test_an_agreed_move_drops_the_old_place_and_an_unlike_object_there_starts_it
     there = (1.8, -1.45, 0.9)
     memory = ObjectMemory()
     stamp = 1.0
-    for center, count in ((HERE, 10), (there, 3)):
+    for center, count in ((HERE, 10), (there, SETTLED)):
         for _ in range(count):
             memory.add([seen(bottle(center, seed=int(stamp)), label="bottle", stamp=stamp, camera=CAMERA,
                              embedding=first)])

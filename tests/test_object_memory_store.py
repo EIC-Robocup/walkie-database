@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_object_memory import HERE, MODEL, blob, embedding_near, seen, unit, watch
+from test_object_memory import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
 
 from walkie_database.db import connect, transaction
 from walkie_database.migrate import migrate
@@ -562,7 +562,7 @@ def test_after_a_restart_a_bottle_put_where_a_moved_one_stood_is_another_object(
     stamp = watch(memory, [HERE] * 10)
     upkeep_and_save(memory, store, stamp)
     for y in (-1.45, -1.60, -1.75):
-        stamp = watch(memory, [(1.8, y, 0.9)] * 3, start=stamp)
+        stamp = watch(memory, [(1.8, y, 0.9)] * SETTLED, start=stamp)
         upkeep_and_save(memory, store, stamp)
     restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
     [moved] = restarted.tracks

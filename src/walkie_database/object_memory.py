@@ -31,10 +31,12 @@ Upkeep (``ObjectMemory.maintain``)
     detections, those from the newest camera viewpoint that agree on where it is
     (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its cloud always
     holds that spot. Once one viewpoint has seen the object leave one place for
-    another within one stay (``move_gap_s``), its cloud is only the views since it
-    came to the newest one, and the place it left is forgotten. Views from
-    different viewpoints never forget anything, since their localizations can
-    differ by more than a move.
+    another within one stay (``move_gap_s``), its recent detections are only those
+    since it came to the newest one. Once it has also been seen there ``settle_s``
+    after it came, its cloud is only those detections, and the place it left is
+    forgotten. Until then that place still matches, so an object put straight back
+    stays one track. Views from different viewpoints never forget anything, since
+    their localizations can differ by more than a move.
     An unconfirmed track that has not been seen for
     ``ghost_age_s`` is dropped; and two tracks that overlap and look alike merge,
     after which the merged track is cleaned and measured again in the same round.
@@ -147,9 +149,9 @@ class MergeConfig:
     # from the bottle. The newest viewpoint also holds the localization the robot
     # uses now, so a grasp aims in the frame it moves in. A movable track keeps this
     # many of its newest detections for its box, and forgets the place it left once
-    # one viewpoint has seen it move. 0 measures the box on the whole cloud, as
-    # anchors are, keeps every place in the cloud, and matches by the box around
-    # them, as before ADR-0032.
+    # one viewpoint has seen it move and it has stayed at the new place (settle_s).
+    # 0 measures the box on the whole cloud, as anchors are, keeps every place in
+    # the cloud, and matches by the box around them, as before ADR-0032.
     recent_views: int = 10
     # Metres. Detections whose cameras stand this close come from one viewpoint.
     viewpoint_distance: float = 0.05
@@ -171,6 +173,11 @@ class MergeConfig:
     # same pose on a later visit carries another localization, which can put a still
     # object a spot away from where the last visit saw it.
     move_gap_s: float = 10.0
+    # Seconds. After a move, the cloud keeps the place the object left until the
+    # object has been seen at its newest spot this long after it came there. A
+    # bottle that a person lifts to look at and puts straight back, or that the hand
+    # lifts and sets down again, still matches its place and stays one track.
+    settle_s: float = 5.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS
@@ -307,6 +314,10 @@ class Track:
     # A movable track's newest detections (MergeConfig.recent_views), oldest first. In
     # memory only: a track loaded from the store keeps its stored box until it is seen.
     recent: list[View] = field(default_factory=list)
+    # The stamp of the first detection at a movable track's newest spot, once one
+    # viewpoint saw it move there, until its cloud forgets the place it left
+    # (MergeConfig.settle_s). None while no move waits. In memory only.
+    arrived: float | None = None
     _tree: cKDTree | None = None
     _bounds: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -706,12 +717,15 @@ class ObjectMemory:
 
         A movable track with recent views is boxed on its newest spot (:meth:`_spot`),
         and any other track on its denoised cloud. Once the newest viewpoint has seen
-        the object move, its cloud and its recent views are only the views since it
-        came to the newest spot: the place it left is forgotten, and a stray view of
-        it cannot bring it back. Its cloud also takes in the spot's points again, and
-        keeps them and their clusters through the denoising, so the box always stands
-        in the cloud that matches detections. New geometry marks the track dirty, so
-        the next save writes it.
+        the object move, its recent views are only the views since it came to the
+        newest spot (``Track.arrived``), so a stray view of the place it left cannot
+        bring that place back into its box. Its cloud keeps the place it left until
+        the spot's newest view comes ``settle_s`` after the object came there; then
+        the cloud is only the recent views, and the place it left is forgotten. An
+        object put back before then still matches its place. Its cloud also takes in
+        the spot's points again, and keeps them and their clusters through the
+        denoising, so the box always stands in the cloud that matches detections. New
+        geometry marks the track dirty, so the next save writes it.
         """
         if track.needs_cleanup and not track.fixed:
             points, spot = track.points, None
@@ -722,9 +736,15 @@ class ObjectMemory:
                     eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points,
                 )
                 if moved:
-                    since = min(view.stamp for view in views)
-                    track.recent = [view for view in track.recent if view.stamp >= since]
+                    track.arrived = min(view.stamp for view in views)
+                    track.recent = [view for view in track.recent if view.stamp >= track.arrived]
+                settled = track.arrived is not None and (
+                    max(view.stamp for view in views) - track.arrived >= self.config.settle_s
+                )
+                if settled:
+                    track.recent = [view for view in track.recent if view.stamp >= track.arrived]
                     points = np.vstack([view.points for view in track.recent])
+                    track.arrived = None
                 points = self._capped(voxel_downsample(np.vstack((points, spot)), self.config.voxel_size))
             kept = largest_cluster(
                 points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points, holding=spot
