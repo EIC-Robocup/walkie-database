@@ -558,14 +558,23 @@ def test_after_a_restart_a_moved_object_never_absorbs_one_that_its_old_and_new_p
 
 
 def test_after_a_restart_a_bottle_put_between_two_places_of_a_moved_one_is_another_object(store):
+    """Each move seen from a new viewpoint, so no move is seen and the stored cloud keeps two places.
+
+    The first place is seen with the bottle's centre jittering 2 cm, so its cluster
+    outnumbers each later place's, and the denoising keeps it beside the newest spot.
+    The bottle set down between them lies 0.225 m from both, inside the box around
+    them: only a match by points keeps it out.
+    """
     memory = ObjectMemory()
-    stamp = watch(memory, [HERE] * 10)
+    stamp = watch(memory, [(1.8 + 0.01 * (i % 5 - 2), -1.3, 0.9) for i in range(10)])
     upkeep_and_save(memory, store, stamp)
-    for y in (-1.45, -1.60, -1.75):
-        stamp = watch(memory, [(1.8, y, 0.9)] * SETTLED, start=stamp)
+    for i, y in enumerate((-1.45, -1.60, -1.75)):
+        stamp = watch(memory, [(1.8, y, 0.9)] * SETTLED, camera=(0.6 + 0.2 * i, -0.1, 1.2), start=stamp)
         upkeep_and_save(memory, store, stamp)
     restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
     [moved] = restarted.tracks
+    y = moved.points[:, 1]
+    assert y.max() > -1.3 and y.min() < -1.75 and not np.any((y > -1.65) & (y < -1.40))  # two places, apart
     stamp = watch(restarted, [(1.8, -1.525, 0.9)] * 3, start=stamp)
     restarted.maintain(now=stamp)
     assert len(restarted.tracks) == 2
