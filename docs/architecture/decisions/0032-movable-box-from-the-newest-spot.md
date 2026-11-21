@@ -124,7 +124,14 @@ where it stood.
   it depends on when upkeep runs. Detections every 0.30 s missed the move at 5 of
   the 20 phases. A carry seen for 1, 2 or 3 detections missed it at 1, 6 or 11, and
   one seen for 5 detections at every phase. A missed move keeps both places in the
-  cloud, as a move no single viewpoint saw does.
+  cloud, as a move no single viewpoint saw does. An upkeep sees a set-down move only
+  between the new spot's third detection and its eighth: with `recent_views` 10 and
+  `spot_views` 3, at most seven new detections leave three of the old place. At one
+  detection of the object per array every 0.46 s, that is 2.3 s, so `merge_period_s`
+  up to about 2.3 s sees every such move. Upkeep every 2.5, 3 or 4 s missed it at 1,
+  3 or 5 of 12 phases. Two detections of the object in one array, as two masks of one
+  bottle, fill the recent views twice as fast: upkeep every 2 s then missed the move
+  at 6 of 12 phases, and every 1 s at 1.
 - A correction of the localization's heading while the robot stands still can
   count as a move. It shifts the camera by less than `viewpoint_distance`, but an
   object 2 m out by more than its own width. The cloud then keeps only the views

@@ -387,7 +387,7 @@ All are read-only, and read once at start in memory mode.
 | Parameter | Default | What it does |
 | --------- | ------- | ------------ |
 | `objects_topic` | `/walkie_vision/objects` | The `ObjectDetectionArray` topic |
-| `merge_period_s` | 2.0 | Seconds between rounds of upkeep and saves. Above 0 |
+| `merge_period_s` | 2.0 | Seconds between rounds of upkeep and saves. Above 0. A move in front of a still camera is seen only by an upkeep that still finds `spot_views` detections of the old place among the `recent_views` newest, beside the new spot. With those at their defaults and one detection of the object per array every 0.46 s, up to about 2.3 s sees every move. A longer period, or two detections of the object per array, misses some, and the cloud then keeps both places (see [Known limits](#known-limits)) |
 | `confirm_views` | 3 | Arrays that must show a track before it is stored. At least 1 |
 | `anchor_labels` | `[chair, table, shelf, cabinet, sofa]` | Labels that make anchors |
 | `ignore_labels` | `[wall, floor, ceiling, door, window]` | Labels dropped before matching |
@@ -536,9 +536,12 @@ explains the output.
   object set down at the old place joins the track, as the first one put straight
   back would. A move counts as seen only when an upkeep still finds `spot_views`
   detections of the old place among the `recent_views` newest, beside the new spot.
-  Detections of the object on its way, or detections well under the robot's 0.46 s
-  apart, can push those out first. Whether the move is seen then depends on when
-  upkeep runs, and a carry seen five times in the hand is never seen as a move. A
+  Detections of the object on its way, detections well under the robot's 0.46 s
+  apart, or two detections of the object in one array, can push those out first.
+  Whether the move is seen then depends on when upkeep runs, and a carry seen five
+  times in the hand is never seen as a move. With one detection per array every
+  0.46 s, the old place's detections stay beside the new spot for about 2.3 s, so a
+  `merge_period_s` above that can miss a move as well. A
   move no single viewpoint saw keeps both places in the cloud: the robot looked
   away, came back later, saw each place from another pose, or saw the object on its
   way. A second object set down at the old place then joins the track. An object
