@@ -164,7 +164,9 @@ where it stood.
   relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
 The three cloud rules accept six costs. Each one is a strict expected failure in
-`tests/test_object_memory.py`:
+`tests/test_object_memory.py`. Only the first two come from the rules. The other four
+fail with the rule from before them too, kept in
+`tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix them:
 
 - A still bottle whose localization drifts round a ring of 0.2 m, and then returns
   inside it, becomes two tracks. A view at the ring's centre lies beyond
@@ -173,16 +175,17 @@ The three cloud rules accept six costs. Each one is a strict expected failure in
   a still camera, and then put straight back, becomes two tracks when its place lies
   beyond `match_distance` of where it was held. Its cloud forgot that place.
 - A second bottle set down where a moved one stood, before the moved one has stood
-  `settle_s` at its new place, joins it. Without embeddings it cannot be told from
-  the first bottle put straight back.
+  `settle_s` at its new place, joins it, as before this decision. Without embeddings
+  it cannot be told from the first bottle put straight back.
 - A bottle picked up and set down more than `move_gap_s` later keeps its old place
-  in its cloud, as it did before this decision.
+  in its cloud, as before this decision.
 - A bottle carried in view to a new place, and seen five times in the hand, keeps
-  its old place in its cloud. The carry pushes the old place out of the recent
-  views before any upkeep sees it beside the new spot.
+  its old place in its cloud, as before this decision. The carry pushes the old
+  place out of the recent views before any upkeep sees it beside the new spot.
 - A second bottle set down where a moved one stood, 0.15 m from it, joins it when
-  neither has an embedding. A quarter of its points lie within `match_distance` of
-  the cloud, and with the same label that is enough.
+  neither has an embedding, also once the moved one has stood `settle_s` at its new
+  place, as before this decision. A quarter of its points lie within
+  `match_distance` of the cloud, and with the same label that is enough.
 
 **Follow-ups**
 
