@@ -1660,9 +1660,10 @@ def test_an_agreed_move_drops_the_old_place_and_an_unlike_object_there_starts_it
 @pytest.mark.xfail(strict=True, reason="a bottle 0.15 m from the moved one still has a quarter of its points within "
                                        "match_distance of its cloud, and with the same label that is enough to join")
 def test_a_second_bottle_at_a_vacated_spot_starts_its_own_track_without_embeddings():
+    """The moved bottle stood settle_s at its new place, so its cloud no longer holds the vacated spot."""
     memory = ObjectMemory()
     stamp = settle(memory, [HERE] * 10, 1.0)
-    stamp = settle(memory, [(1.8, -1.45, 0.9)] * 3, stamp)
+    stamp = settle(memory, [(1.8, -1.45, 0.9)] * SETTLED, stamp)
     [moved] = memory.tracks
     [joined] = memory.add([seen(bottle(HERE, seed=300), label="bottle", stamp=stamp, camera=CAMERA)])
     assert joined is not moved
