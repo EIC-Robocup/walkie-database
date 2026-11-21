@@ -260,20 +260,27 @@ Every `merge_period_s` (2 s), the node runs one round:
    carries another localization. When such a group exists, one localization has
    shown the object at two places. The track then keeps the move's arrival: the time
    of the spot's oldest detection, the viewpoint, and the spot. The recent detections
-   keep only those since the arrival. The cloud keeps the place it left until that
-   viewpoint sees the object at an agreed spot (`spot_views`) that is not apart from
-   the spot it arrived at, with the spot's newest detection `settle_s` (5 s) after
-   the arrival. So a bottle lifted and put straight back still matches its place.
-   Then the cloud keeps only the detections since the arrival that are not apart
-   from the spot, and the place it left is forgotten, with any stray detection of it
-   during the wait. Another viewpoint, or one stray detection, never settles a move.
-   When the arrival's viewpoint sees the object at an agreed spot elsewhere without
-   a move, as when it is put back more than `move_gap_s` later, the move is dropped
-   and the cloud keeps every place. A move seen again replaces the arrival, and two
-   tracks that merge keep the newer arrival of the two.
-   Detections from different viewpoints never forget anything, since drift between
-   them can be larger than a move. Then the cloud takes in the spot again, and keeps
-   it and the clusters it touches, so the box never stands apart from the cloud.
+   keep only those since the arrival. A merge with another track keeps the newest
+   detections of both, which can be older, and the settle drops those. The cloud
+   keeps the place it left until that viewpoint sees the object at an agreed spot
+   (`spot_views`) that is not apart from the spot it arrived at, with the spot's
+   newest detection `settle_s` (5 s) after the arrival. So a bottle lifted and put
+   straight back still matches its place. Then the cloud keeps only the detections
+   since the arrival that are not apart from the spot, and the place it left is
+   forgotten, with any stray detection of it during the wait. Another viewpoint's
+   detections since the arrival, which its localization can put apart from the
+   spot, are dropped too. Another viewpoint, or one stray detection, never settles a
+   move. The exception is a move seen with no camera position, which any viewpoint
+   settles; the node's intake always gives one, so only a direct caller of the
+   memory meets it. When the arrival's viewpoint sees the object at an agreed spot
+   elsewhere without a move, as when it is put back more than `move_gap_s` later,
+   the move is dropped and the cloud keeps every place. The arrival has no time
+   bound: its viewpoint settles it whenever it sees the object at the arrival's spot.
+   A move seen again replaces the arrival, and two tracks that merge keep the newer
+   arrival of the two. Detections from different viewpoints never start or settle a
+   forgetting, since drift between them can be larger than a move, but a settle can
+   drop theirs as above. Then the cloud takes in the spot again, and keeps it and
+   the clusters it touches, so the box never stands apart from the cloud.
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The
    extent leaves out 2% of the points on each side, so stray points do not stretch
@@ -393,8 +400,8 @@ Three things make a restart merge as an uninterrupted run would:
 Two things do not survive a restart, since they live in memory only. A movable
 object's recent detections are gone, so it keeps its stored box until a detection
 joins it. A move that waits for `settle_s` is gone too, so the cloud keeps the place
-the object left, until one viewpoint sees it move again
-([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
+the object left, until one viewpoint sees it move again and it stands `settle_s` at
+the new place ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 
 ## Parameters
 
@@ -547,31 +554,38 @@ explains the output.
 - **A moved object forgets its old place only when one viewpoint saw it move.** Its
   box follows it either way. When one viewpoint saw the object leave a place within
   `move_gap_s` (10 s), its cloud forgets that place once the same viewpoint has seen
-  the object stand `settle_s` (5 s) at the new one. Then `/walkie_database/objects/cloud` and
-  `get_object` with `include_cloud` show only the new place. Before then, a second
-  object set down at the old place joins the track, as the first one put straight
-  back would. A move counts as seen only when an upkeep still finds `spot_views`
-  detections of the old place among the `recent_views` newest, beside the new spot.
-  Detections of the object on its way, detections well under the robot's 0.46 s
-  apart, or two detections of the object in one array, can push those out first.
-  Whether the move is seen then depends on when upkeep runs, and a carry seen five
-  times in the hand is never seen as a move. With one detection per array every
-  0.46 s, the old place's detections stay beside the new spot for about 2.3 s, so a
-  `merge_period_s` above that can miss a move as well. A
-  move no single viewpoint saw keeps both places in the cloud: the robot looked
-  away, came back later, saw each place from another pose, or saw the object on its
-  way. So does a move in front of two cameras that take turns, further apart than
-  `viewpoint_distance`: they share the `recent_views` newest detections, so neither
-  holds `spot_views` of both places. A restart while a move waits for `settle_s`
-  loses the move, and the cloud keeps the place left as well. A second object set
-  down at the old place then joins the track. An object
-  moved further than `match_distance` from its cloud becomes a new object, and the
-  old one stays where it was: only an unconfirmed track ages out.
-- **Two cases split an object.** A still object whose localization drifts round a
+  the object stand `settle_s` (5 s) at the new one. Then
+  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
+  the new place. Before then, a second object set down at the old place joins the
+  track, as the first one put straight back would. A move counts as seen only when
+  an upkeep still finds `spot_views` detections of the old place among the
+  `recent_views` newest, beside the new spot. Detections of the object on its way,
+  detections well under the robot's 0.46 s apart, or two detections of the object
+  in one array, can push those out first. Whether the move is seen then depends on
+  when upkeep runs, and a carry seen five times in the hand is never seen as a move.
+  With one detection per array every 0.46 s, the old place's detections stay beside
+  the new spot for about 2.3 s, so a `merge_period_s` above that can miss a move as
+  well. A move no single viewpoint saw keeps both places in the cloud: the robot
+  looked away, came back later, saw each place from another pose, or saw the object
+  on its way. So does a move in front of two cameras that take turns, further apart
+  than `viewpoint_distance`: they share the `recent_views` newest detections, so
+  neither holds `spot_views` of both places. A restart while a move waits for
+  `settle_s` loses the move, and the cloud keeps the place left as well. A second
+  object set down at the old place then joins the track. When two tracks that each
+  wait on a move merge, only the newer move waits on, so the place the older one's
+  viewpoint saw the object leave stays in the cloud when that viewpoint differs. An
+  object moved further than `match_distance` from its cloud becomes a new object,
+  and the old one stays where it was: only an unconfirmed track ages out.
+- **Four cases split an object.** A still object whose localization drifts round a
   ring of 0.2 m and then returns inside it becomes two objects. A bottle held aside,
   or set down elsewhere, for longer than `settle_s` in front of a still camera, and
   then put straight back further than `match_distance` from where it was held,
-  becomes two objects too
+  becomes two objects too. So does a bottle held aside and put back unseen, when the
+  same camera pose comes back more than `move_gap_s` later with a localization that
+  puts it where it was held: a waiting move has no time bound, so that visit
+  settles it and the cloud forgets where the bottle stands. And a settle drops
+  another viewpoint's detections since the arrival that its localization puts
+  apart from the spot, so that viewpoint's next detection can start a second object
   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 - **Seeded anchors keep their seeded geometry**, even when the camera sees them
   elsewhere.
