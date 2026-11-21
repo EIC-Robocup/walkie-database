@@ -27,8 +27,9 @@ Upkeep (``ObjectMemory.maintain``)
     (:func:`surface_height`). An anchor's box holds its whole cloud. A movable
     track's box holds only its newest spot: of its ``recent_views`` newest
     detections, those from the newest camera viewpoint that agree on where it is
-    (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its whole cloud
-    still matches detections. An unconfirmed track that has not been seen for
+    (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its cloud also
+    keeps the cluster of that spot, and the whole of it still matches detections.
+    An unconfirmed track that has not been seen for
     ``ghost_age_s`` is dropped; and two tracks that overlap and look alike merge,
     after which the merged track is cleaned and measured again in the same round.
     A track is confirmed once it has been seen in ``confirm_views`` arrays, each
@@ -434,16 +435,28 @@ def surface_height(points: np.ndarray, *, bin_size: float, min_share: float) -> 
     return float(np.median(z[bins == peak]))
 
 
-def largest_cluster(points: np.ndarray, *, eps: float, min_points: int) -> np.ndarray:
-    """The points of the largest DBSCAN cluster, or all of them when there is none."""
+def largest_cluster(
+    points: np.ndarray, *, eps: float, min_points: int, holding: np.ndarray | None = None
+) -> np.ndarray:
+    """The points of the largest DBSCAN cluster, or all of them when there is none.
+
+    With *holding*, also the point nearest each of those points, within *eps*, and
+    every cluster such a point is in: the points a box is measured on stay in the
+    cloud, also when they lie apart from its largest cluster.
+    """
     if len(points) < min_points:
         return points
     labels = DBSCAN(eps=eps, min_samples=min_points).fit(points).labels_
     kept = labels[labels >= 0]
     if len(kept) == 0:
         return points
-    biggest = np.bincount(kept).argmax()
-    return points[labels == biggest]
+    keep = labels == np.bincount(kept).argmax()
+    if holding is not None and len(holding):
+        distances, nearest = cKDTree(points).query(holding, distance_upper_bound=eps)
+        nearest = nearest[np.isfinite(distances)]
+        keep[nearest] = True
+        keep |= np.isin(labels, labels[nearest][labels[nearest] >= 0])
+    return points[keep]
 
 
 def _box_overlap(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray], pad: float) -> float:
@@ -608,7 +621,9 @@ class ObjectMemory:
         return points[keep]
 
     def _newest(self, views: Iterable[View]) -> list[View]:
-        """The recent_views newest of *views*, oldest first."""
+        """The recent_views newest of *views*, oldest first. None when recent_views is 0."""
+        if self.config.recent_views <= 0:
+            return []
         return sorted(views, key=lambda view: view.stamp)[-self.config.recent_views :]
 
     # Upkeep ------------------------------------------------------------------
@@ -661,17 +676,18 @@ class ObjectMemory:
         """Denoise a changed track, then measure its box and top surface again.
 
         A movable track with recent views is boxed on its newest spot (:meth:`_spot`),
-        and any other track on its denoised cloud. New geometry marks the track dirty,
-        so the next save writes it.
+        and any other track on its denoised cloud. The cloud keeps its largest cluster
+        and the cluster of the newest spot, so a box never stands apart from the cloud
+        that matches detections. New geometry marks the track dirty, so the next save
+        writes it.
         """
         if track.needs_cleanup and not track.fixed:
-            kept = largest_cluster(track.points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
+            spot = self._spot_points(track)
+            kept = largest_cluster(
+                track.points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points, holding=spot
+            )
             track.set_points(kept)
-            if track.recent:
-                spot = voxel_downsample(np.vstack([view.points for view in self._spot(track.recent)]), self.config.voxel_size)
-                measured = largest_cluster(spot, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
-            else:
-                measured = kept
+            measured = kept if spot is None else spot
             track.box = upright_box(measured, percentile=self.config.box_percentile, minimum=self.config.voxel_size)
             if track.layer == ANCHOR:
                 track.surface_z = surface_height(
@@ -679,6 +695,13 @@ class ObjectMemory:
                 )
             track.dirty = True
         track.needs_cleanup = False
+
+    def _spot_points(self, track: Track) -> np.ndarray | None:
+        """The denoised points of a movable track's newest spot, or None for a track boxed on its cloud."""
+        if track.layer != MOVABLE or self.config.recent_views <= 0 or not track.recent:
+            return None
+        spot = voxel_downsample(np.vstack([view.points for view in self._spot(track.recent)]), self.config.voxel_size)
+        return largest_cluster(spot, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
 
     def _spot(self, recent: Sequence[View]) -> list[View]:
         """The recent views that show where a movable object stands now.

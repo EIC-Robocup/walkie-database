@@ -29,7 +29,8 @@ memory: each one's time, centre, camera position and downsampled points. At each
 upkeep, its box is measured on its newest spot:
 
 1. Keep the recent views whose camera stood within `viewpoint_distance` (0.05 m)
-   of the newest view's camera. Views without a camera position are kept.
+   of the newest view's camera. Views without a camera position are kept, and
+   all of them when the newest view has none.
 2. Group each kept view with the views whose centres lie within `spot_distance`
    (0.04 m) of its own.
 3. Take the newest view whose group has at least `spot_views` (3) views. If no
@@ -38,9 +39,11 @@ upkeep, its box is measured on its newest spot:
    same upright box as before.
 
 The track's whole cloud still decides matching, so a moved object stays one track
-while it stays within `match_distance` of its cloud. Anchors and fixed tracks keep
-the box of their whole cloud. `recent_views:=0` on the node restores the old box
-for every track.
+while it stays within `match_distance` of its cloud. At the same upkeep, the cloud
+keeps the cluster the spot lies in as well as its largest cluster, so the box never
+stands apart from the cloud that matches the next detection. An anchor keeps the box
+of its whole cloud, and a fixed track the box it was seeded with. `recent_views:=0`
+on the node restores the old box for every track.
 
 The thresholds come from the robot's own store, with the camera still: a still
 object's centre lay within 0.006 m of the median of its five previous detections
@@ -56,10 +59,12 @@ about 0.46 s apart (median), so three agreeing detections move the box in about
 - A box from one viewpoint holds only the side that faces the camera. Its depth is
   short, and its centre lies toward the camera by up to half the object's depth,
   about 0.02 m for a bottle.
-- The cloud and the box can disagree after a move: the cloud keeps the old places,
-  and the topic that shows the cloud shows them.
+- The cloud and the box can disagree after a move: the cloud keeps an old place
+  besides the new one, and `/walkie_database/objects/cloud` and `get_object` with
+  `include_cloud` show both.
 - An object moved further than `match_distance` from its cloud still becomes a new
-  track, and the old track ages out as before.
+  track. The old track, once confirmed, stays where it was: only an unconfirmed
+  track ages out.
 - The recent views are not stored. A track loaded from the store keeps its stored
   box until a new detection joins it.
 - With drift, a box reported in the map lies where the newest view puts it, not

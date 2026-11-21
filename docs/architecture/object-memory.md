@@ -245,7 +245,8 @@ Every `merge_period_s` (2 s), the node runs one round:
 
 1. **Denoise.** Each track that changed keeps its largest DBSCAN cluster (8 cm, at
    least 8 points). Depth images smear points along object edges, and these fall
-   off as small clusters.
+   off as small clusters. A movable object also keeps the cluster its newest spot
+   (step 2) lies in, so its box never stands apart from its cloud.
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The
    extent leaves out 2% of the points on each side, so stray points do not stretch
@@ -277,7 +278,8 @@ Every `merge_period_s` (2 s), the node runs one round:
    label, and counts what it absorbs under that label. Two seeded anchors never
    merge.
    The merged track is denoised, boxed and measured again at once, so the save
-   that follows writes geometry that matches its cloud.
+   that follows writes geometry measured on the merged track: its cloud, or a
+   movable track's newest spot.
 
 A track is **confirmed** once it has been seen in `confirm_views` arrays (3). Only a
 confirmed track gets an object id and a row, so a one-off false detection never
@@ -403,7 +405,7 @@ through the services.
 | Topic                                 | Type                               | What it shows                                          |
 | ------------------------------------- | ---------------------------------- | ------------------------------------------------------ |
 | `/walkie_database/objects/markers`    | `visualization_msgs/MarkerArray`   | The whole memory, starting with a `DELETEALL`          |
-| `/walkie_database/objects/cloud`      | `sensor_msgs/PointCloud2`          | Every object's merged points: `x`, `y`, `z`, `rgb` by label, and `object_id`. A movable object's cloud holds every place it was seen, and its box only the newest |
+| `/walkie_database/objects/cloud`      | `sensor_msgs/PointCloud2`          | Every object's merged points: `x`, `y`, `z`, `rgb` by label, and `object_id`. A movable object's cloud can hold a place it stood before as well as the newest, and its box only the newest |
 
 The marker namespaces:
 
@@ -502,10 +504,13 @@ explains the output.
 - **One viewpoint sees one side.** A box from one viewpoint holds the side facing the
   camera. Its depth is short, and its centre lies toward the camera by up to half the
   object's depth, about 0.02 m for a bottle. A grasp should allow for it.
-- **A moved object keeps its old places in its cloud.** Its box follows it, but its
-  cloud and its bounds still hold every place it stood, so it matches detections
-  there too. An object moved further than `match_distance` from its whole cloud
-  becomes a new object, and the old one stays where it was.
+- **A moved object keeps an old place in its cloud.** Its box follows it. Its cloud
+  and its bounds keep the newest place and the cloud's largest cluster, and every
+  place within `dbscan_eps` (8 cm) of those, so it matches detections at both.
+  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show them
+  all. An object moved further than `match_distance` from its whole cloud becomes a
+  new object, and the old one stays where it was: only an unconfirmed track ages
+  out.
 - **Seeded anchors keep their seeded geometry**, even when the camera sees them
   elsewhere.
 - **A seeded anchor takes in furniture that stands inside its box.** A chair pushed

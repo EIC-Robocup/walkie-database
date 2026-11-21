@@ -283,6 +283,20 @@ def box_of(memory) -> Box:
     return track.box
 
 
+def views(center, stamps, camera=CAMERA) -> list[View]:
+    """A movable track's recent views of a bottle at *center*, one per stamp."""
+    downsampled = [voxel_downsample(bottle(center, seed=int(s)), 0.025) for s in stamps]
+    return [View(s, p.mean(axis=0), np.asarray(camera), p) for s, p in zip(stamps, downsampled)]
+
+
+def movable(key, recent) -> Track:
+    """A bottle's track whose cloud holds the points of its recent views."""
+    stamps = [view.stamp for view in recent]
+    return Track(key=key, layer=MOVABLE, points=np.vstack([view.points for view in recent]),
+                 labels={"bottle": len(stamps)}, first_seen=min(stamps), last_seen=max(stamps),
+                 n_detections=len(stamps), n_views=len(stamps), recent=list(recent))
+
+
 def test_a_moved_object_moves_its_box_once_three_detections_agree():
     memory = ObjectMemory()
     there = (1.8, -1.42, 0.9)
@@ -298,10 +312,39 @@ def test_a_moved_object_moves_its_box_once_three_detections_agree():
     assert track.points[:, 1].min() < -1.4 and track.points[:, 1].max() > -1.3
 
 
+def test_an_object_moved_past_its_cluster_keeps_its_new_spot_in_its_cloud():
+    """A move that still joins the track, with a gap to the old spot wider than dbscan_eps."""
+    memory = ObjectMemory()
+    there = (1.8, -1.45, 0.9)
+    stamp = watch(memory, [HERE] * 10)
+    stamp = watch(memory, [there] * 3, start=stamp)
+    box = box_of(memory)
+    assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
+    [track] = memory.tracks
+    assert box.contains(track.points, 0.0).mean() > 0.3
+    assert track.points[:, 1].max() > -1.3
+    # The cloud knows the new spot, so a nudge further on still joins the track.
+    watch(memory, [(1.8, -1.51, 0.9)] * 3, start=stamp)
+    assert box_of(memory).center[:2] == pytest.approx((1.8, -1.51), abs=0.015)
+
+
 def test_one_stray_detection_does_not_move_the_box():
     memory = ObjectMemory()
     watch(memory, [HERE] * 5 + [(1.8, -1.23, 0.9)])
     assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_without_an_agreed_spot_the_largest_group_holds_the_box():
+    memory = ObjectMemory()
+    watch(memory, [HERE] * 2 + [(1.8, -1.36, 0.9)])
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_without_an_agreed_spot_the_newest_of_two_equal_groups_holds_the_box():
+    memory = ObjectMemory()
+    there = (1.8, -1.36, 0.9)
+    watch(memory, [HERE] * 2 + [there] * 2)
+    assert box_of(memory).center[:2] == pytest.approx(there[:2], abs=0.015)
 
 
 def test_a_new_viewpoint_moves_the_box_at_once():
@@ -313,9 +356,46 @@ def test_a_new_viewpoint_moves_the_box_at_once():
     assert box_of(memory).center[:2] == pytest.approx(shifted[:2], abs=0.015)
 
 
+def test_a_camera_that_moves_less_than_viewpoint_distance_keeps_its_viewpoint():
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 5)
+    watch(memory, [(1.86, -1.3, 0.9)], camera=(0.43, -0.1, 1.2), start=stamp)
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+@pytest.mark.parametrize("unknown", ["older", "newest"])
+def test_a_detection_with_no_camera_position_shares_every_viewpoint(unknown):
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 3, camera=None if unknown == "older" else CAMERA)
+    watch(memory, [(1.86, -1.3, 0.9)], camera=None if unknown == "newest" else (0.9, -0.8, 1.2), start=stamp)
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_a_late_detection_with_an_older_stamp_does_not_take_the_viewpoint():
+    memory = ObjectMemory()
+    watch(memory, [HERE] * 5, start=10.0)
+    watch(memory, [(1.86, -1.3, 0.9)], camera=(0.9, -0.8, 1.2), start=1.0)
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_a_movable_track_keeps_only_its_newest_views():
+    memory = ObjectMemory()
+    watch(memory, [HERE] * 12)
+    [track] = memory.tracks
+    assert [view.stamp for view in track.recent] == [float(s) for s in range(3, 13)]
+
+
 def test_without_recent_views_a_movable_box_holds_every_view():
     memory = ObjectMemory(MergeConfig(recent_views=0))
     watch(memory, [HERE] * 3 + [(1.8, -1.42, 0.9)] * 3)
+    assert max(box_of(memory).size[:2]) > 0.15
+    assert memory.tracks[0].recent == []
+
+
+def test_without_recent_views_a_track_is_boxed_on_its_cloud_whatever_views_it_holds():
+    track = movable(1, views(HERE, [1.0, 2.0, 3.0]) + views((1.8, -1.42, 0.9), [4.0, 5.0, 6.0]))
+    track.recent = track.recent[3:]
+    memory = ObjectMemory(MergeConfig(recent_views=0), tracks=[track])
     assert max(box_of(memory).size[:2]) > 0.15
 
 
@@ -330,19 +410,7 @@ def test_an_anchor_box_holds_its_whole_cloud():
 def test_merged_movable_tracks_keep_the_newest_views_of_both():
     memory = ObjectMemory(MergeConfig(recent_views=5))
     there = (1.8, -1.35, 0.9)
-
-    def views(center, stamps):
-        downsampled = [voxel_downsample(bottle(center, seed=int(s)), 0.025) for s in stamps]
-        return [View(s, p.mean(axis=0), np.asarray(CAMERA), p) for s, p in zip(stamps, downsampled)]
-
-    def track(key, center, stamps):
-        recent = views(center, stamps)
-        return Track(key=key, layer=MOVABLE, points=np.vstack([v.points for v in recent]),
-                     labels={"bottle": len(stamps)}, first_seen=min(stamps), last_seen=max(stamps),
-                     n_detections=len(stamps), n_views=len(stamps), recent=recent)
-
-    older, newer = track(1, HERE, [1.0, 2.0, 3.0, 4.0]), track(2, there, [5.0, 6.0, 7.0])
-    memory.tracks = [older, newer]
+    memory.tracks = [movable(1, views(HERE, [1.0, 2.0, 3.0, 4.0])), movable(2, views(there, [5.0, 6.0, 7.0]))]
     box = box_of(memory)
     assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
     [winner] = memory.tracks

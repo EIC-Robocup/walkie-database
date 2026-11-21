@@ -105,6 +105,14 @@ def test_a_negative_recent_views_stops_the_start(ros, store, folder):
         memory_node(store, folder, recent_views=-1)
 
 
+def test_recent_views_zero_starts_the_memory_with_whole_cloud_boxes(ros, store, folder):
+    node = memory_node(store, folder, recent_views=0)
+    try:
+        assert node._memory.config.recent_views == 0
+    finally:
+        node.destroy_node()
+
+
 def test_one_view_is_not_enough_to_store_an_object(node, cup_vector):
     feed(node, cup_vector, views=1)
     [track] = merged(node)
