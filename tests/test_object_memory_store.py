@@ -557,6 +557,21 @@ def test_after_a_restart_a_moved_object_never_absorbs_one_that_its_old_and_new_p
         assert max(track.box.size[:2]) < 0.1
 
 
+def test_after_a_restart_a_bottle_put_between_two_places_of_a_moved_one_is_another_object(store):
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 10)
+    upkeep_and_save(memory, store, stamp)
+    for y in (-1.45, -1.60, -1.75):
+        stamp = watch(memory, [(1.8, y, 0.9)] * SETTLED, start=stamp)
+        upkeep_and_save(memory, store, stamp)
+    restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
+    [moved] = restarted.tracks
+    stamp = watch(restarted, [(1.8, -1.525, 0.9)] * 3, start=stamp)
+    restarted.maintain(now=stamp)
+    assert len(restarted.tracks) == 2
+    assert moved.box.center[:2] == pytest.approx((1.8, -1.75), abs=0.015)
+
+
 def test_after_a_restart_a_bottle_put_where_a_moved_one_stood_is_another_object(store):
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
