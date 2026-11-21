@@ -1733,6 +1733,22 @@ def test_a_move_settles_once_it_has_stood_settle_s_where_the_same_viewpoint_saw_
     assert track.points[:, 1].max() < -1.57
 
 
+@pytest.mark.xfail(strict=True, reason="two cameras further apart than viewpoint_distance share the recent_views (10) "
+                                       "newest detections, so neither holds spot_views of both places at once, and no "
+                                       "move is seen")
+def test_a_bottle_moved_in_front_of_two_alternating_cameras_forgets_where_it_stood():
+    memory = ObjectMemory()
+    cameras = [CAMERA, (0.4, 0.2, 1.2)]
+    stamp = 1.0
+    for place, count in ((HERE, 10), (THERE, 2 * SETTLED)):
+        for i in range(count):
+            stamp = watch(memory, [place], camera=cameras[i % 2], start=stamp)
+            memory.maintain(now=stamp)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
+    assert track.points[:, 1].max() < -1.37
+
+
 # Strays, neighbours and large objects --------------------------------------------------
 
 

@@ -585,3 +585,22 @@ def test_after_a_restart_a_bottle_put_where_a_moved_one_stood_is_another_object(
     restarted.maintain(now=stamp)
     assert len(restarted.tracks) == 2
     assert moved.box.center[:2] == pytest.approx((1.8, -1.75), abs=0.015)
+
+
+@pytest.mark.xfail(strict=True, reason="the recent views and the waiting move are in memory only, so after a restart "
+                                       "during settle_s no viewpoint has seen the move, and the cloud keeps the place "
+                                       "left")
+def test_a_restart_while_a_move_waits_for_settle_s_still_forgets_the_place_left(store):
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 10)
+    upkeep_and_save(memory, store, stamp)
+    stamp = watch(memory, [(1.8, -1.42, 0.9)] * 3, start=stamp)  # one camera saw it move
+    upkeep_and_save(memory, store, stamp)
+    restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
+    [moved] = restarted.tracks
+    assert moved.points[:, 1].max() > -1.3  # the store holds both places
+    stamp = watch(restarted, [(1.8, -1.42, 0.9)] * 2 * SETTLED, start=stamp)
+    restarted.maintain(now=stamp)
+    assert restarted.tracks == [moved]
+    assert moved.box.center[:2] == pytest.approx((1.8, -1.42), abs=0.015)
+    assert moved.points[:, 1].max() < -1.37
