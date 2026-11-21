@@ -38,10 +38,12 @@ To run it on the simulation, follow
 - **Furniture shaped like a wall is not stored.** An anchor the memory made whose
   detections are mostly thin slabs is a wall or a door the detector named as
   furniture ([ADR-0029](decisions/0029-walls-named-as-furniture.md)).
-- **A movable object's box is where it stands now.** Its whole cloud matches new
-  detections, but its box holds only the newest detections from the camera's current
-  viewpoint that agree on where it is. A moved bottle's box follows it, and a box
-  from the current viewpoint is in the localization the robot moves in
+- **A movable object's box is where it stands now.** Its box holds only the newest
+  detections from the camera's current viewpoint that agree on where it is, and its
+  cloud always holds them. Once one viewpoint has seen it leave one place for
+  another, its cloud forgets the place it left. It matches by its points, never by
+  the box around them. A moved bottle's box follows it, and a box from the current
+  viewpoint is in the localization the robot moves in
   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 - **Confirmed objects go out as markers and a cloud**, transient local, in the map
   frame ([ADR-0013](decisions/0013-publish-boxes-to-rviz-and-moveit.md)).
@@ -186,7 +188,9 @@ voxel. Then it is scored against every track of its layer whose box is within
 - **Spatial**, from 0 to 1: the share of the detection's points that have a track
   point within `match_distance` (0.10 m). When the track answers to the detection's
   label, it is at least the share of the smaller box that the two boxes have in
-  common, so a partial view of a large table still matches.
+  common, so a partial view of a large table still matches. A movable object skips
+  the boxes, unless `recent_views` is 0. Its cloud can hold two places, and the box
+  around them would match by the empty space between.
 - **Visual**, from 0 to 1: the cosine of the two vectors, when both have one from
   the same model. Otherwise 1 when the track answers to the label, else
   `other_label_similarity` (0.5) for a movable track and 0 for an anchor.
@@ -245,8 +249,19 @@ Every `merge_period_s` (2 s), the node runs one round:
 
 1. **Denoise.** Each track that changed keeps its largest DBSCAN cluster (8 cm, at
    least 8 points). Depth images smear points along object edges, and these fall
-   off as small clusters. A movable object also keeps the cluster its newest spot
-   (step 2) lies in, so its box never stands apart from its cloud.
+   off as small clusters. A movable object first checks whether it moved. Of the
+   newest viewpoint's other detections, a group must lie at another place than the
+   newest spot (step 2). The group must reach `spot_views`, as the spot does. It
+   must end before the spot begins: groups that alternate are two objects side by
+   side. The horizontal box of its points must not overlap the spot's: overlapping
+   groups are drift, a nudge or two sides of a large object. And it must end at most
+   `move_gap_s` (10 s) before the spot begins: a later visit to the same pose
+   carries another localization. When such a group exists, one localization has
+   shown the object at two places. The recent detections and the cloud then keep
+   only those since the spot's oldest, and the place it left is forgotten.
+   Detections from different viewpoints never forget anything, since drift between
+   them can be larger than a move. Then the cloud takes in the spot again, and keeps
+   it and the clusters it touches, so the box never stands apart from the cloud.
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The
    extent leaves out 2% of the points on each side, so stray points do not stretch
@@ -375,11 +390,12 @@ All are read-only, and read once at start in memory mode.
 | `match_distance` | 0.10 | Metres within which a point overlaps a track. Above 0 |
 | `other_label_similarity` | 0.5 | The visual value of another label for a movable track, in [0, 1]. 0 means only the same label joins without vectors |
 | `slab_thickness` | 0.05 | Metres. An anchor the memory made is not stored while more than half of its measured detections are thinner. Finite and at least 0; 0 turns the rule off, with its need for measured detections |
-| `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, as before ADR-0032 |
+| `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, keeps every place in the cloud and matches by the box around them, as before ADR-0032 |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
-`object_memory.py`. The replay tool can override every field.
+`object_memory.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
+`spot_views` and `move_gap_s`. The replay tool can override every field.
 
 ## What other programs see
 
@@ -504,13 +520,19 @@ explains the output.
 - **One viewpoint sees one side.** A box from one viewpoint holds the side facing the
   camera. Its depth is short, and its centre lies toward the camera by up to half the
   object's depth, about 0.02 m for a bottle. A grasp should allow for it.
-- **A moved object keeps an old place in its cloud.** Its box follows it. Its cloud
-  and its bounds keep the newest place and the cloud's largest cluster, and every
-  place within `dbscan_eps` (8 cm) of those, so it matches detections at both.
-  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show them
-  all. An object moved further than `match_distance` from its whole cloud becomes a
-  new object, and the old one stays where it was: only an unconfirmed track ages
-  out.
+- **A moved object forgets its old place only when one viewpoint saw it move.** Its
+  box follows it either way. When one viewpoint saw the object leave a place within
+  `move_gap_s` (10 s), its cloud forgets that place, and
+  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
+  the new one. A move no single viewpoint saw keeps both places in the cloud: the
+  robot looked away, came back later, or saw each place from another pose. A second
+  object set down at the old place then joins the track. An object moved further
+  than `match_distance` from its cloud becomes a new object, and the old one stays
+  where it was: only an unconfirmed track ages out.
+- **Two cases split an object.** A still object whose localization drifts round a
+  ring of 0.2 m and then returns inside it becomes two objects. A bottle moved twice
+  and put straight back 0.30 m from its newest place becomes two objects too
+  ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 - **Seeded anchors keep their seeded geometry**, even when the camera sees them
   elsewhere.
 - **A seeded anchor takes in furniture that stands inside its box.** A chair pushed

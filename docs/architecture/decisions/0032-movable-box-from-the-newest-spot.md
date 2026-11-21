@@ -38,18 +38,52 @@ upkeep, its box is measured on its newest spot:
 4. Downsample that group's points, keep their largest cluster and box it with the
    same upright box as before.
 
-The track's whole cloud still decides matching, so a moved object stays one track
-while it stays within `match_distance` of its cloud. At the same upkeep, the cloud
-keeps the cluster the spot lies in as well as its largest cluster, so the box never
-stands apart from the cloud that matches the next detection. An anchor keeps the box
-of its whole cloud, and a fixed track the box it was seeded with. `recent_views:=0`
-on the node restores the old box for every track.
+The cloud is what matches the next detection, so it must hold where the object is
+now and nothing between the places it stood. A movable track's cloud is therefore
+the object's geometry since it last came to rest where it is. Three cloud rules
+keep it so:
+
+- **Forget the place it left.** A move shows when one localization sees the object
+  at two places. Take the views from the spot's viewpoint that are not in the spot,
+  and group them as in step 2. The object moved when the spot has at least
+  `spot_views` (3) views and one of these groups meets four conditions:
+
+    - It has at least `spot_views` views too.
+    - Its newest view is older than the spot's oldest. Two groups whose views
+      alternate are two objects side by side, not one object that moved.
+    - Its points and the spot's points fill horizontal boxes that do not overlap.
+      Groups that overlap are drift, a nudge, or two partial views of one large
+      object.
+    - Its newest view came at most `move_gap_s` (10 s) before the spot's oldest.
+      A robot that comes back to the same pose later carries another localization,
+      which can put a still object a spot away from where the last visit saw it.
+
+    Then the recent views keep only the views since the spot's oldest, from any
+    viewpoint, and the cloud is rebuilt from them. A stray view of the old place
+    cannot bring it back later. Views from different viewpoints never forget
+    anything, because their localizations can differ by more than a move: a still
+    object seen while the robot drives keeps every view in its cloud.
+
+- **Keep the spot.** The cloud takes in the spot's points again before it is
+  denoised, and keeps them and the clusters they touch. So the box always stands
+  in the cloud, also when the spot goes back to views an earlier denoising dropped.
+- **Match by points.** A movable track matches a detection by its points alone,
+  without the share of the two boxes in common. A cloud that a move nobody saw
+  left at two places would otherwise match by the empty space between them, take
+  in a second object set down there, or swallow a stored object it surrounds.
+
+An anchor keeps the box of its whole cloud and its box match, and a fixed track the
+box it was seeded with. `recent_views:=0` on the node restores the old box, cloud and
+match for every track. `move_gap_s` is a field of `MergeConfig`, as `spot_views` and
+`spot_distance` are, and not a node parameter. The replay overrides it with `--set`.
 
 The thresholds come from the robot's own store, with the camera still: a still
 object's centre lay within 0.006 m of the median of its five previous detections
 in 90% of detections, and within 0.023 m in 99%. Detections of one object came
 about 0.46 s apart (median), so three agreeing detections move the box in about
-1.4 s.
+1.4 s. `move_gap_s` is not measured. A hand carries a bottle to a new place in a few
+seconds, and a robot that drives away and comes back to the same pose takes longer
+than 10 s.
 
 **Consequences**
 
@@ -59,14 +93,33 @@ about 0.46 s apart (median), so three agreeing detections move the box in about
 - A box from one viewpoint holds only the side that faces the camera. Its depth is
   short, and its centre lies toward the camera by up to half the object's depth,
   about 0.02 m for a bottle.
-- The cloud and the box can disagree after a move: the cloud keeps an old place
-  besides the new one, and `/walkie_database/objects/cloud` and `get_object` with
-  `include_cloud` show both.
+- After a move seen from one viewpoint, the cloud holds only the new place.
+  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
+  it. A second bottle set down where the first one stood is another object once the
+  first has moved out of `match_distance` of it.
+- A move that no single viewpoint saw is not told from drift: the robot looked
+  away, or came back from elsewhere. The cloud then keeps both places. Matching by
+  points keeps the space between them out of the match, but a second object set
+  down at the old place joins the track.
+- The move is seen only while the recent views still hold `spot_views` views of the
+  old place. They do at the first upkeep after the new spot is agreed, when upkeep
+  comes every 2 s and detections every 0.46 s.
+- A correction of the localization's heading while the robot stands still can
+  count as a move. It shifts the camera by less than `viewpoint_distance`, but an
+  object 2 m out by more than its own width. The cloud then keeps only the views
+  since, in the corrected localization. A smaller correction keeps both places. So
+  does one that shifts the camera further, since its views come from another
+  viewpoint.
+- A movable object no longer matches a partial view by the box around its cloud.
+  Point overlap within `match_distance` covers a small object's partial views. A
+  large object keeps the sides that other viewpoints saw, so a view from behind
+  still meets its cloud.
 - An object moved further than `match_distance` from its cloud still becomes a new
   track. The old track, once confirmed, stays where it was: only an unconfirmed
   track ages out.
 - The recent views are not stored. A track loaded from the store keeps its stored
-  box until a new detection joins it.
+  box until a new detection joins it. It forgets its stored place only once one
+  viewpoint has seen it at both places since the restart.
 - With drift, a box reported in the map lies where the newest view puts it, not
   where the object is. A client that drives back to an object after the
   localization has changed should look again first.
@@ -76,7 +129,37 @@ about 0.46 s apart (median), so three agreeing detections move the box in about
   put them, 0.15 to 0.20 m from the truth, so the replay's score, which matches an
   object within 0.15 m of its true centre, fell from 10 to 5 of 12 objects found.
   The `on` relations stayed the same but one: the mug on the coffee table now lies
-  1 cm outside the table's outline.
+  1 cm outside the table's outline. The three cloud rules change none of this: the
+  replay gives the same 21 objects, boxes and relations with them as without them.
+
+The three cloud rules accept four costs. Each one is a strict expected failure in
+`tests/test_object_memory.py`:
+
+- A still bottle whose localization drifts round a ring of 0.2 m, and then returns
+  inside it, becomes two tracks. A view at the ring's centre lies beyond
+  `match_distance` of every point, and the box no longer matches it.
+- A bottle moved twice in front of a still camera and then put straight back becomes
+  two tracks. Its cloud forgot both places it left, and the first lies 0.30 m from
+  the newest.
+- A bottle picked up and set down more than `move_gap_s` later keeps its old place
+  in its cloud, as it did before this decision.
+- A second bottle set down where a moved one stood, 0.15 m from it, joins it when
+  neither has an embedding. A quarter of its points lie within `match_distance` of
+  the cloud, and with the same label that is enough.
+
+**Follow-ups**
+
+Every design considered for the cloud rules had these, and none is fixed here:
+
+- A stray detection 0.08 to 0.12 m beside the object, from a new viewpoint, moves
+  the box at once, since a new viewpoint's views do not mix with the old ones.
+- After a carry, or while the localization slides, the spot can take in views from
+  either side of the change. The box then comes out 0.083 to 0.095 m wide, too wide
+  for the hand, for about 9 detections.
+- When the spot's oldest view leaves the recent views, the spot can lose its
+  agreement, and the box jumps to the largest group left.
+- A move seen only from new viewpoints is never seen, so the cloud keeps every place
+  the object stood.
 
 **See also:** [Object memory: upkeep](/architecture/object-memory.md#5-upkeep),
 [ADR-0025](/architecture/decisions/0025-merge-by-overlap-and-label.md),
