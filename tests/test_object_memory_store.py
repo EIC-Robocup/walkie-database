@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_object_memory import MODEL, blob, embedding_near, seen, unit
+from test_object_memory import HERE, MODEL, blob, embedding_near, seen, unit, watch
 
 from walkie_database.db import connect, transaction
 from walkie_database.migrate import migrate
@@ -524,3 +524,49 @@ def test_memory_holds_only_the_views_the_store_lacks(store):
     assert stored_views(store, track.object_id) == track.n_views == 50
     [loaded] = load_tracks(store, MAP, CONFIG)
     assert loaded.n_views == 50
+
+
+# A movable object that moved, after a restart -------------------------------------
+#
+# The store keeps a track's cloud and box but not its recent views, so a restarted
+# memory knows no spot until the object is seen again.
+
+
+def upkeep_and_save(memory, store, now):
+    maintenance = memory.maintain(now=now)
+    save(store, memory, maintenance, map_id=MAP)
+    return maintenance
+
+
+def test_after_a_restart_a_moved_object_never_absorbs_one_that_its_old_and_new_places_enclose(store):
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 10)
+    stamp = watch(memory, [(2.05, -1.40, 0.9)] * 10, start=stamp)
+    upkeep_and_save(memory, store, stamp)
+    merged = []
+    for x, y in ((1.80, -1.45), (1.80, -1.60), (1.95, -1.60), (2.10, -1.60)):
+        stamp = watch(memory, [(x, y, 0.9)] * 3, start=stamp)
+        merged += upkeep_and_save(memory, store, stamp).merged
+    assert merged == []
+    restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
+    assert len(restarted.tracks) == 2
+    result = restarted.maintain(now=stamp + 1)  # no detection at all
+    assert result.merged == []
+    assert len(restarted.tracks) == 2
+    for track in restarted.tracks:
+        assert max(track.box.size[:2]) < 0.1
+
+
+def test_after_a_restart_a_bottle_put_where_a_moved_one_stood_is_another_object(store):
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 10)
+    upkeep_and_save(memory, store, stamp)
+    for y in (-1.45, -1.60, -1.75):
+        stamp = watch(memory, [(1.8, y, 0.9)] * 3, start=stamp)
+        upkeep_and_save(memory, store, stamp)
+    restarted = ObjectMemory(tracks=load_tracks(store, MAP, MergeConfig()))
+    [moved] = restarted.tracks
+    stamp = watch(restarted, [HERE] * 3, start=stamp)
+    restarted.maintain(now=stamp)
+    assert len(restarted.tracks) == 2
+    assert moved.box.center[:2] == pytest.approx((1.8, -1.75), abs=0.015)
