@@ -1851,6 +1851,28 @@ def test_a_bottle_put_back_unseen_and_seen_where_it_was_held_on_a_later_visit_st
     assert memory.tracks == [track]
 
 
+@pytest.mark.xfail(strict=True, reason="a settle rebuilds the cloud from only the views since the arrival that are not "
+                                       "apart from the settled spot, so another viewpoint's views since then, seen "
+                                       "through another localization, leave the cloud, and its next view starts a "
+                                       "second track")
+def test_a_settle_keeps_the_views_another_viewpoint_had_of_the_bottle_while_it_waited():
+    """The stop sees the bottle lifted aside, and a second stop 0.4 m away sees it twice.
+
+    The second stop's localization puts the bottle 0.22 m off. Back at the first stop,
+    the move settles. Then the second stop sees the bottle again.
+    """
+    memory = ObjectMemory()
+    stamp, _ = drive_up_and_watch_a_lift(memory)
+    second_stop = (PAUSE[0] + 0.4, PAUSE[1], PAUSE[2])
+    stamp = settle(memory, [(1.8, -1.40, 0.9)] * 2, stamp, camera=second_stop)
+    stamp = settle(memory, [(1.8, -1.62, 0.9)] * 3, stamp, camera=PAUSE)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx((1.8, -1.62), abs=0.015)
+    assert (track.points[:, 1] > -1.44).any()  # where the second stop saw it is still in the cloud
+    settle(memory, [(1.8, -1.40, 0.9)] * 3, stamp, camera=second_stop)
+    assert memory.tracks == [track]
+
+
 # Strays, neighbours and large objects --------------------------------------------------
 
 
