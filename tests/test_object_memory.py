@@ -1659,6 +1659,27 @@ def test_a_view_from_another_viewpoint_never_settles_a_move_nor_forgets_the_drif
     assert memory.tracks == [track]
 
 
+def test_another_viewpoint_that_sees_the_bottle_where_it_arrived_never_settles_the_move():
+    """Put back while unseen, the bottle is seen from a second stop whose localization puts it where it was held."""
+    memory = ObjectMemory()
+    stamp, camera = drive_up_and_watch_a_lift(memory)
+    stamp = settle(memory, [(1.8, -1.62, 0.9)] * 3, stamp + 2.5, camera=(3.2, 0.5, 1.2))
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx((1.8, -1.62), abs=0.015)
+    assert track.points[:, 1].max() > -1.3
+
+
+def test_one_view_from_the_viewpoint_that_saw_the_move_never_settles_it():
+    """Put back while unseen; the robot drives round it and back to the same pose, and sees one stray mask where it was held."""
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [THERE] * 3, stamp)
+    stamp, _ = drive_by(memory, [HERE] * 8, stamp)  # the robot's own views push the move's views out
+    settle(memory, [THERE], stamp)
+    [track] = memory.tracks
+    assert track.points[:, 1].max() > -1.3
+
+
 def test_a_bottle_put_back_unseen_after_more_than_move_gap_s_keeps_the_drift_it_was_seen_with():
     """The stop sees the bottle back at its place 13 s after the lift: no move it saw, and not the place it came to."""
     memory = ObjectMemory()
@@ -1712,6 +1733,26 @@ def test_a_move_seen_before_a_merge_into_a_stored_object_still_forgets_the_place
     assert memory.tracks == [stored]
     assert stored.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
     assert stored.points[:, 1].max() < -1.37
+
+
+def test_a_merged_track_keeps_the_newer_of_two_waiting_moves():
+    """Two tracks of one bottle each saw a move, 17 s apart, so the merge sees no move between their places."""
+    stored = ObjectMemory()
+    stamp = settle(stored, [HERE] * 10, 1.0)
+    settle(stored, [THERE] * 3, stamp)
+    [first] = stored.tracks
+    first.object_id = 10
+    later = ObjectMemory()
+    stamp = settle(later, [THERE] * 10, 20.0)
+    stamp = settle(later, [(1.8, -1.54, 0.9)] * 3, stamp)
+    [second] = later.tracks
+    second.key = 2  # keys are unique within one memory
+    memory = ObjectMemory(tracks=[first, second])
+    memory.maintain(now=stamp)
+    assert memory.tracks == [first]
+    settle(memory, [(1.8, -1.54, 0.9)] * SETTLED, stamp)
+    assert first.box.center[:2] == pytest.approx((1.8, -1.54), abs=0.015)
+    assert first.points[:, 1].max() < -1.49
 
 
 def test_a_merge_with_one_view_from_another_viewpoint_never_settles_a_move():
