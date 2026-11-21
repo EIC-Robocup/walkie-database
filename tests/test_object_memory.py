@@ -567,6 +567,20 @@ def test_a_detection_with_no_camera_position_shares_every_viewpoint(unknown):
     assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
 
 
+def test_a_detection_with_no_camera_position_never_joins_two_known_viewpoints_into_a_move():
+    """One camera sees the bottle at one place, a distant one sees it 0.12 m off, then detections with no camera."""
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 3)
+    stamp = watch(memory, [(1.8, -1.42, 0.9)] * 2, camera=(0.9, -0.8, 1.2), start=stamp)
+    stamp = watch(memory, [(1.8, -1.42, 0.9)], camera=None, start=stamp)
+    memory.maintain(now=stamp)
+    stamp = watch(memory, [(1.8, -1.42, 0.9)] * SETTLED, camera=None, start=stamp)
+    memory.maintain(now=stamp)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx((1.8, -1.42), abs=0.015)
+    assert track.points[:, 1].max() > -1.3  # different localizations: nothing forgotten
+
+
 def test_a_late_detection_with_an_older_stamp_does_not_take_the_viewpoint():
     memory = ObjectMemory()
     watch(memory, [HERE] * 5, start=10.0)

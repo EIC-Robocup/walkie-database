@@ -800,19 +800,21 @@ class ObjectMemory:
     def _spot(self, recent: Sequence[View]) -> tuple[list[View], bool, np.ndarray | None]:
         """The recent views that show where a movable object stands now, whether it was seen to move there, and the viewpoint.
 
-        Only the views from the newest one's viewpoint count: one localization, so
-        their centres agree while the object stands still. The viewpoint is the
-        newest view's camera. A view's group is the views whose centres lie within
+        Only the views from the newest viewpoint count: one localization, so their
+        centres agree while the object stands still. The viewpoint is the camera of
+        the newest view that has one, or None when none has. A view with no camera
+        position shares any viewpoint, but views from two known viewpoints never
+        count together. A view's group is the views whose centres lie within
         ``spot_distance`` of its own. The spot is the group of the newest view whose
         group reaches ``spot_views``, or else the largest group, the newest view's on
-        a tie. A view with no camera position shares every viewpoint.
+        a tie.
 
         The object was seen to move when the spot reaches ``spot_views`` and so does
         the group of another of these views (:meth:`_left`). Views from other
         viewpoints never count, since their localization may differ by more than a
         move.
         """
-        viewpoint = recent[-1].camera
+        viewpoint = next((view.camera for view in reversed(recent) if view.camera is not None), None)
         here = [view for view in recent if self._same_viewpoint(view.camera, viewpoint)]
         centers = np.array([view.center for view in here])
         near = np.linalg.norm(centers[:, None, :] - centers[None, :, :], axis=2) <= self.config.spot_distance
