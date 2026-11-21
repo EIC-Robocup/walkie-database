@@ -24,7 +24,11 @@ Matching (``ObjectMemory.add``)
 Upkeep (``ObjectMemory.maintain``)
     Every few seconds: each changed track keeps its largest DBSCAN cluster and
     gets a new upright box, and an anchor gets the height of its top surface
-    (:func:`surface_height`); an unconfirmed track that has not been seen for
+    (:func:`surface_height`). An anchor's box holds its whole cloud. A movable
+    track's box holds only its newest spot: of its ``recent_views`` newest
+    detections, those from the newest camera viewpoint that agree on where it is
+    (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its whole cloud
+    still matches detections. An unconfirmed track that has not been seen for
     ``ghost_age_s`` is dropped; and two tracks that overlap and look alike merge,
     after which the merged track is cleaned and measured again in the same round.
     A track is confirmed once it has been seen in ``confirm_views`` arrays, each
@@ -43,8 +47,9 @@ label that falls in its box confirms it, and changes no geometry. An anchor trac
 that lies mostly inside its box is merged into it at upkeep, whatever its label,
 and the seeded anchor keeps its own.
 
-See docs/architecture/object-memory.md, ADR-0025 (matching without embeddings) and
-ADR-0026 (top surfaces and ``on`` relations).
+See docs/architecture/object-memory.md, ADR-0025 (matching without embeddings),
+ADR-0026 (top surfaces and ``on`` relations) and ADR-0032 (a movable object's box
+from its newest spot).
 """
 
 from __future__ import annotations
@@ -128,6 +133,27 @@ class MergeConfig:
     # chair's seat beside its back. On the Chula recordings any value from 0.15 to 0.7
     # gave the same verdicts.
     slab_cluster_gap: float = 0.5
+    # A movable object's box is measured on its newest spot, not on its whole cloud. A
+    # bottle that a person moves stays one track, and a box of all its views covers
+    # every place it stood: on the robot, a bottle moved twice in front of a still
+    # camera kept a box of 0.38 by 0.27 m, too wide to grasp, with its centre 0.077 m
+    # from the bottle. The newest viewpoint also holds the localization the robot
+    # uses now, so a grasp aims in the frame it moves in. A movable track keeps this
+    # many of its newest detections for its box; 0 measures the box on the whole
+    # cloud, as anchors are.
+    recent_views: int = 10
+    # Metres. Detections whose cameras stand this close come from one viewpoint.
+    viewpoint_distance: float = 0.05
+    # Metres. Detections from one viewpoint whose centres lie this close show the
+    # object at one spot. On the robot, with the camera still, a still object's centre
+    # lay within 0.006 m of the median of the five detections before it in nine
+    # detections of ten, and within 0.023 m in 99 of 100.
+    spot_distance: float = 0.04
+    # The box holds the newest spot that this many detections from the viewpoint agree
+    # on, so one stray mask does not move it, and an object that moves takes this many
+    # detections, about 1.4 s on the robot, to move it. Without such a spot, it holds
+    # the largest group, the newest on a tie: a new viewpoint moves it at once.
+    spot_views: int = 3
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS
@@ -199,6 +225,16 @@ class Sighting:
     color_shares: tuple[float, ...] | None = None
 
 
+@dataclass(frozen=True, eq=False)
+class View:
+    """One of a movable track's newest detections, kept to measure its box. In memory only."""
+
+    stamp: float
+    center: np.ndarray  # the mean of its downsampled points
+    camera: np.ndarray | None  # the camera's position in the map, when known
+    points: np.ndarray  # downsampled
+
+
 @dataclass
 class MapDetection:
     """One detection, with its points already in the map frame."""
@@ -251,6 +287,9 @@ class Track:
     # them were thinner. In memory only: a stored track is never held back.
     measured_detections: int = 0
     thin_detections: int = 0
+    # A movable track's newest detections (MergeConfig.recent_views), oldest first. In
+    # memory only: a track loaded from the store keeps its stored box until it is seen.
+    recent: list[View] = field(default_factory=list)
     _tree: cKDTree | None = None
     _bounds: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -540,7 +579,11 @@ class ObjectMemory:
                 track.embedding_sum = weight * np.asarray(detection.embedding, dtype=np.float64)
             else:
                 track.embedding_sum = track.embedding_sum + weight * np.asarray(detection.embedding, dtype=np.float64)
-        center = tuple(float(v) for v in points.mean(axis=0))
+        mean = points.mean(axis=0)
+        if track.layer == MOVABLE and not track.fixed and self.config.recent_views > 0:
+            camera = None if detection.camera_position is None else np.asarray(detection.camera_position, dtype=np.float64)
+            track.recent = self._newest([*track.recent, View(detection.stamp, mean, camera, points)])
+        center = tuple(float(v) for v in mean)
         track.sightings.append(
             Sighting(
                 stamp=detection.stamp,
@@ -563,6 +606,10 @@ class ObjectMemory:
             return points
         keep = np.linspace(0, len(points) - 1, self.config.max_points).astype(np.int64)
         return points[keep]
+
+    def _newest(self, views: Iterable[View]) -> list[View]:
+        """The recent_views newest of *views*, oldest first."""
+        return sorted(views, key=lambda view: view.stamp)[-self.config.recent_views :]
 
     # Upkeep ------------------------------------------------------------------
 
@@ -613,18 +660,46 @@ class ObjectMemory:
     def _clean(self, track: Track) -> None:
         """Denoise a changed track, then measure its box and top surface again.
 
-        New geometry marks the track dirty, so the next save writes it.
+        A movable track with recent views is boxed on its newest spot (:meth:`_spot`),
+        and any other track on its denoised cloud. New geometry marks the track dirty,
+        so the next save writes it.
         """
         if track.needs_cleanup and not track.fixed:
             kept = largest_cluster(track.points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
             track.set_points(kept)
-            track.box = upright_box(kept, percentile=self.config.box_percentile, minimum=self.config.voxel_size)
+            if track.recent:
+                spot = voxel_downsample(np.vstack([view.points for view in self._spot(track.recent)]), self.config.voxel_size)
+                measured = largest_cluster(spot, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
+            else:
+                measured = kept
+            track.box = upright_box(measured, percentile=self.config.box_percentile, minimum=self.config.voxel_size)
             if track.layer == ANCHOR:
                 track.surface_z = surface_height(
                     kept, bin_size=self.config.surface_bin, min_share=self.config.surface_min_share
                 )
             track.dirty = True
         track.needs_cleanup = False
+
+    def _spot(self, recent: Sequence[View]) -> list[View]:
+        """The recent views that show where a movable object stands now.
+
+        Only the views from the newest one's viewpoint count: one localization, so
+        their centres agree while the object stands still. A view's group is the
+        views whose centres lie within ``spot_distance`` of its own. The spot is the
+        group of the newest view whose group reaches ``spot_views``, or else the
+        largest group, the newest view's on a tie. A view with no camera position
+        shares every viewpoint.
+        """
+        newest = recent[-1]
+        here = [
+            view for view in recent
+            if view.camera is None or newest.camera is None
+            or float(np.linalg.norm(view.camera - newest.camera)) <= self.config.viewpoint_distance
+        ]
+        centers = np.array([view.center for view in here])
+        near = np.linalg.norm(centers[:, None, :] - centers[None, :, :], axis=2) <= self.config.spot_distance
+        best = max(range(len(here)), key=lambda i: (min(int(near[i].sum()), self.config.spot_views), here[i].stamp))
+        return [view for view, close in zip(here, near[best]) if close]
 
     def _merge_duplicates(self, result: Maintenance) -> None:
         merged_any = True
@@ -721,6 +796,8 @@ class ObjectMemory:
             elif winner.model == loser.model:
                 winner.embedding_sum = winner.embedding_sum + loser.embedding_sum
         winner.sightings.extend(loser.sightings)
+        if winner.layer == MOVABLE and not winner.fixed and self.config.recent_views > 0:
+            winner.recent = self._newest([*winner.recent, *loser.recent])
         winner.dirty = True
         winner.needs_cleanup = True
 

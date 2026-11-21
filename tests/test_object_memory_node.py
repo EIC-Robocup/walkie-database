@@ -100,6 +100,11 @@ def test_a_slab_thickness_out_of_range_stops_the_start(ros, store, folder, thick
         memory_node(store, folder, slab_thickness=thickness)
 
 
+def test_a_negative_recent_views_stops_the_start(ros, store, folder):
+    with pytest.raises(MapGateError, match="recent_views must be at least 0"):
+        memory_node(store, folder, recent_views=-1)
+
+
 def test_one_view_is_not_enough_to_store_an_object(node, cup_vector):
     feed(node, cup_vector, views=1)
     [track] = merged(node)

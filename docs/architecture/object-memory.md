@@ -38,6 +38,11 @@ To run it on the simulation, follow
 - **Furniture shaped like a wall is not stored.** An anchor the memory made whose
   detections are mostly thin slabs is a wall or a door the detector named as
   furniture ([ADR-0029](decisions/0029-walls-named-as-furniture.md)).
+- **A movable object's box is where it stands now.** Its whole cloud matches new
+  detections, but its box holds only the newest detections from the camera's current
+  viewpoint that agree on where it is. A moved bottle's box follows it, and a box
+  from the current viewpoint is in the localization the robot moves in
+  ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
 - **Confirmed objects go out as markers and a cloud**, transient local, in the map
   frame ([ADR-0013](decisions/0013-publish-boxes-to-rviz-and-moveit.md)).
 - **A recording replays offline** through the same code, to tune and score it
@@ -244,7 +249,19 @@ Every `merge_period_s` (2 s), the node runs one round:
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The
    extent leaves out 2% of the points on each side, so stray points do not stretch
-   it.
+   it. An anchor's box holds its whole denoised cloud. A movable object's box holds
+   only its newest spot
+   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)). The memory keeps
+   its `recent_views` (10) newest detections. Of those, it takes the ones whose
+   camera stood within `viewpoint_distance` (0.05 m) of the newest one's. Each of
+   these has a group: the detections whose centres lie within `spot_distance`
+   (0.04 m) of its own. The spot is the group of the newest detection whose group
+   reaches `spot_views` (3), or else the largest group, the newest one's on a tie.
+   The box is measured on the spot's points, after its own largest DBSCAN cluster.
+   So a lone stray mask never moves the box, an object moved in front of a still
+   camera moves it after three detections (about 1.4 s on the robot), and a new
+   viewpoint moves it at once. An object loaded from the store keeps its stored box
+   until a detection joins it.
 3. **Surface.** An anchor gets the height of its highest dense layer of points
    ([ADR-0026](decisions/0026-anchor-surfaces-and-on-relations.md)). The box top is
    the top of the tallest thing on the table, and this is the table.
@@ -356,6 +373,7 @@ All are read-only, and read once at start in memory mode.
 | `match_distance` | 0.10 | Metres within which a point overlaps a track. Above 0 |
 | `other_label_similarity` | 0.5 | The visual value of another label for a movable track, in [0, 1]. 0 means only the same label joins without vectors |
 | `slab_thickness` | 0.05 | Metres. An anchor the memory made is not stored while more than half of its measured detections are thinner. Finite and at least 0; 0 turns the rule off, with its need for measured detections |
+| `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, as before ADR-0032 |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
@@ -385,7 +403,7 @@ through the services.
 | Topic                                 | Type                               | What it shows                                          |
 | ------------------------------------- | ---------------------------------- | ------------------------------------------------------ |
 | `/walkie_database/objects/markers`    | `visualization_msgs/MarkerArray`   | The whole memory, starting with a `DELETEALL`          |
-| `/walkie_database/objects/cloud`      | `sensor_msgs/PointCloud2`          | Every object's merged points: `x`, `y`, `z`, `rgb` by label, and `object_id` |
+| `/walkie_database/objects/cloud`      | `sensor_msgs/PointCloud2`          | Every object's merged points: `x`, `y`, `z`, `rgb` by label, and `object_id`. A movable object's cloud holds every place it was seen, and its box only the newest |
 
 The marker namespaces:
 
@@ -467,17 +485,27 @@ explains the output.
 - **Localization error becomes merging error.** Two objects closer than
   `match_distance` with a shared label can merge, and an object seen from two poses
   that disagree by more than it can split.
-- **A movable object's box is the spread of its views.** The box holds every view
-  merged into the object, so the localization error of each view widens it. On
-  `chula-drive-01`, the five objects seen until the end of the drive (about 580 s)
-  had their first ten views 0.02 to 0.09 m from the truth and their last ten 0.18 to
-  0.22 m away, nearly all along −x. The boxes came out several times as wide as the
-  objects (0.37 by 0.27 m for a mug of 0.12 by 0.08 m), with centres 0.03 to 0.14 m
-  from the truth, and each box covered 92% of its object's footprint on average. A
-  box from only the last 10 or 20 views is about the right size, but it lies mostly
-  beside the object (about 20% of the footprint on average), and its centre is
-  further off (0.135 m against 0.094 m on average). So the memory keeps the whole
-  spread, and the fix is better localization, not a smaller box.
+- **A movable object's box is in the localization of its newest viewpoint.** With
+  drift, that is not where the object is in the map. On `chula-drive-01`, the five
+  objects seen until the end of the drive (about 580 s) had their first ten views
+  0.02 to 0.09 m from the truth and their last ten 0.18 to 0.22 m away, nearly all
+  along −x. A box from only the last 10 or 20 views was about the right size but lay
+  mostly beside the object (about 20% of its footprint on average), with its centre
+  0.135 m from the truth on average. A box of every view covered 92% of the
+  footprint, but came out several times as wide as the object (0.37 by 0.27 m for
+  a mug of 0.12 by 0.08 m), with its centre 0.094 m off. The robot's own pose
+  carries the same drift at that moment, so a grasp aimed at the newest view's box
+  reaches the object, and one aimed at the box of every view misses it by the
+  difference ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)). A client that
+  reports where an object is in the map, or drives back to it after the localization
+  has changed, should look again first.
+- **One viewpoint sees one side.** A box from one viewpoint holds the side facing the
+  camera. Its depth is short, and its centre lies toward the camera by up to half the
+  object's depth, about 0.02 m for a bottle. A grasp should allow for it.
+- **A moved object keeps its old places in its cloud.** Its box follows it, but its
+  cloud and its bounds still hold every place it stood, so it matches detections
+  there too. An object moved further than `match_distance` from its whole cloud
+  becomes a new object, and the old one stays where it was.
 - **Seeded anchors keep their seeded geometry**, even when the camera sees them
   elsewhere.
 - **A seeded anchor takes in furniture that stands inside its box.** A chair pushed
@@ -522,3 +550,7 @@ explains the output.
 ??? note "ADR-0029: An anchor the memory made is not stored while most of its detections are thin slabs · Proposed"
 
     --8<-- "architecture/decisions/0029-walls-named-as-furniture.md:body"
+
+??? note "ADR-0032: A movable object's box is measured on its newest spot · Proposed"
+
+    --8<-- "architecture/decisions/0032-movable-box-from-the-newest-spot.md:body"

@@ -167,7 +167,9 @@ def test_a_cup_lifted_off_the_table_loses_its_relation(store):
         seen(blob((2.1, 0.1, 0.80), (0.07, 0.07, 0.1), seed=int(t)), label="cup", stamp=t),
     ])
     cup = next(t for t in memory.tracks if t.label == "cup")
-    cup.set_points(cup.points + [0.0, 0.0, 0.5])
+    lift = np.array([0.0, 0.0, 0.5])
+    cup.set_points(cup.points + lift)
+    cup.recent = [replace(view, center=view.center + lift, points=view.points + lift) for view in cup.recent]
     cup.needs_cleanup = cup.dirty = True
     saved = run(memory, store, [3.0], lambda t: [])
     assert saved.relations == {}

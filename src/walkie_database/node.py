@@ -70,8 +70,8 @@ counted and dropped. Every ``merge_period_s`` the memory denoises, boxes and
 deduplicates its objects, measures the anchors' top surfaces, and writes the
 confirmed objects and their ``on`` relations in one transaction
 (``walkie_database.object_memory_store``). ``confirm_views``, ``anchor_labels``,
-``ignore_labels``, ``match_distance``, ``other_label_similarity`` and
-``slab_thickness`` tune the merging (docs/architecture/object-memory.md#parameters). On shutdown it saves
+``ignore_labels``, ``match_distance``, ``other_label_similarity``,
+``slab_thickness`` and ``recent_views`` tune the merging (docs/architecture/object-memory.md#parameters). On shutdown it saves
 once more. Without memory mode there is no subscription, and the services that
 need a map answer NOT_READY.
 
@@ -405,6 +405,7 @@ class DatabaseNode(Node):
             "other_label_similarity", MergeConfig.other_label_similarity, _READ_ONLY
         ).value
         thickness = self.declare_parameter("slab_thickness", MergeConfig.slab_thickness, _READ_ONLY).value
+        recent = self.declare_parameter("recent_views", MergeConfig.recent_views, _READ_ONLY).value
         if not period > 0 or confirm < 1:
             raise MapGateError(
                 f"merge_period_s must be above 0 and confirm_views at least 1, not {period} and {confirm}."
@@ -415,11 +416,14 @@ class DatabaseNode(Node):
             )
         if not (math.isfinite(thickness) and thickness >= 0):
             raise MapGateError(f"slab_thickness must be finite and at least 0, not {thickness}.")
+        if recent < 0:
+            raise MapGateError(f"recent_views must be at least 0, not {recent}.")
         config = MergeConfig(
             confirm_views=int(confirm),
             match_distance=float(distance),
             other_label_similarity=float(other),
             slab_thickness=float(thickness),
+            recent_views=int(recent),
             anchor_labels=tuple(anchors),
             ignore_labels=tuple(ignored),
         )

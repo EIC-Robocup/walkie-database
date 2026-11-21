@@ -13,6 +13,7 @@ from walkie_database.object_memory import (
     MergeConfig,
     ObjectMemory,
     Track,
+    View,
     largest_cluster,
     surface_height,
     upright_box,
@@ -39,10 +40,10 @@ def embedding_near(base, seed, spread=0.2) -> np.ndarray:
     return unit(base + spread * unit(rng.normal(size=base.size)))
 
 
-def seen(points, label="cup", stamp=1.0, embedding=None, score=0.9) -> MapDetection:
+def seen(points, label="cup", stamp=1.0, embedding=None, score=0.9, camera=None) -> MapDetection:
     return MapDetection(
         label=label, score=score, points=points, stamp=stamp, view_quality=0.5,
-        model=MODEL if embedding is not None else "", embedding=embedding,
+        model=MODEL if embedding is not None else "", embedding=embedding, camera_position=camera,
     )
 
 
@@ -257,6 +258,108 @@ def test_upkeep_boxes_a_changed_track():
     [track] = memory.tracks
     assert sorted(track.box.size[:2]) == pytest.approx([0.1, 0.3], abs=0.03)
     assert track.box.size[2] == pytest.approx(0.2, abs=0.03)
+
+
+# A movable object's box ------------------------------------------------------------
+
+CAMERA = (0.4, -0.1, 1.2)
+HERE = (1.8, -1.3, 0.9)
+
+
+def bottle(center, seed=0) -> np.ndarray:
+    return blob(center, (0.07, 0.07, 0.2), count=300, seed=seed)
+
+
+def watch(memory, centers, *, camera=CAMERA, start=1.0):
+    """One detection of a bottle at each centre, a second apart, from one camera."""
+    for i, center in enumerate(centers):
+        memory.add([seen(bottle(center, seed=int(start) + i), label="bottle", stamp=start + i, camera=camera)])
+    return start + len(centers)
+
+
+def box_of(memory) -> Box:
+    memory.maintain(now=max(t.last_seen for t in memory.tracks))
+    [track] = memory.tracks
+    return track.box
+
+
+def test_a_moved_object_moves_its_box_once_three_detections_agree():
+    memory = ObjectMemory()
+    there = (1.8, -1.42, 0.9)
+    stamp = watch(memory, [HERE] * 6)
+    stamp = watch(memory, [there] * 2, start=stamp)
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+    watch(memory, [there], start=stamp)
+    box = box_of(memory)
+    assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
+    assert max(box.size[:2]) < 0.1
+    # The whole cloud still holds both places, so either one matches a detection.
+    [track] = memory.tracks
+    assert track.points[:, 1].min() < -1.4 and track.points[:, 1].max() > -1.3
+
+
+def test_one_stray_detection_does_not_move_the_box():
+    memory = ObjectMemory()
+    watch(memory, [HERE] * 5 + [(1.8, -1.23, 0.9)])
+    assert box_of(memory).center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_a_new_viewpoint_moves_the_box_at_once():
+    """Another camera pose brings another localization, the one the robot now uses."""
+    memory = ObjectMemory()
+    shifted = (1.86, -1.3, 0.9)
+    stamp = watch(memory, [HERE] * 5)
+    watch(memory, [shifted], camera=(0.9, -0.8, 1.2), start=stamp)
+    assert box_of(memory).center[:2] == pytest.approx(shifted[:2], abs=0.015)
+
+
+def test_without_recent_views_a_movable_box_holds_every_view():
+    memory = ObjectMemory(MergeConfig(recent_views=0))
+    watch(memory, [HERE] * 3 + [(1.8, -1.42, 0.9)] * 3)
+    assert max(box_of(memory).size[:2]) > 0.15
+
+
+def test_an_anchor_box_holds_its_whole_cloud():
+    memory = ObjectMemory()
+    for stamp, x in ((1.0, 1.0), (2.0, 1.5)):
+        half = blob((x, 0.0, 0.7), (0.5, 0.6, 0.05), count=2000, seed=int(stamp))
+        memory.add([seen(half, label="table", stamp=stamp, camera=CAMERA)])
+    assert box_of(memory).size[0] == pytest.approx(1.0, abs=0.05)
+
+
+def test_merged_movable_tracks_keep_the_newest_views_of_both():
+    memory = ObjectMemory(MergeConfig(recent_views=5))
+    there = (1.8, -1.35, 0.9)
+
+    def views(center, stamps):
+        downsampled = [voxel_downsample(bottle(center, seed=int(s)), 0.025) for s in stamps]
+        return [View(s, p.mean(axis=0), np.asarray(CAMERA), p) for s, p in zip(stamps, downsampled)]
+
+    def track(key, center, stamps):
+        recent = views(center, stamps)
+        return Track(key=key, layer=MOVABLE, points=np.vstack([v.points for v in recent]),
+                     labels={"bottle": len(stamps)}, first_seen=min(stamps), last_seen=max(stamps),
+                     n_detections=len(stamps), n_views=len(stamps), recent=recent)
+
+    older, newer = track(1, HERE, [1.0, 2.0, 3.0, 4.0]), track(2, there, [5.0, 6.0, 7.0])
+    memory.tracks = [older, newer]
+    box = box_of(memory)
+    assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
+    [winner] = memory.tracks
+    assert [v.stamp for v in winner.recent] == [3.0, 4.0, 5.0, 6.0, 7.0]
+
+
+def test_a_stored_object_keeps_its_box_until_it_is_seen_again():
+    stored = Box(HERE, (0.38, 0.27, 0.23))
+    points = voxel_downsample(bottle(HERE), 0.025)
+    track = Track(key=1, layer=MOVABLE, points=points, labels={"bottle": 9}, first_seen=1.0, last_seen=2.0,
+                  n_detections=9, n_views=9, object_id=3, box=stored, dirty=False, needs_cleanup=False)
+    memory = ObjectMemory(tracks=[track])
+    assert box_of(memory) == stored
+    watch(memory, [(1.86, -1.3, 0.9)], start=10.0)
+    box = box_of(memory)
+    assert box.center[:2] == pytest.approx((1.86, -1.3), abs=0.015)
+    assert max(box.size[:2]) < 0.1
 
 
 def test_duplicates_merge_into_the_stored_object_seen_most():
