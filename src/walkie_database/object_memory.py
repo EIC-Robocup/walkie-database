@@ -271,6 +271,15 @@ class View:
     points: np.ndarray  # downsampled
 
 
+@dataclass(frozen=True, eq=False)
+class Arrival:
+    """Where and when one viewpoint saw a movable object come to its newest spot. In memory only."""
+
+    stamp: float  # the first detection at the spot
+    camera: np.ndarray | None  # the viewpoint that saw the move, None when no view had a camera
+    views: tuple[View, ...]  # the spot's views then, to tell whether a later spot is the same place
+
+
 @dataclass
 class MapDetection:
     """One detection, with its points already in the map frame."""
@@ -326,10 +335,11 @@ class Track:
     # A movable track's newest detections (MergeConfig.recent_views), oldest first. In
     # memory only: a track loaded from the store keeps its stored box until it is seen.
     recent: list[View] = field(default_factory=list)
-    # The stamp of the first detection at a movable track's newest spot, once one
-    # viewpoint saw it move there, until its cloud forgets the place it left
-    # (MergeConfig.settle_s). None while no move waits. In memory only.
-    arrived: float | None = None
+    # Where and when one viewpoint saw a movable track move to its newest spot, until
+    # that viewpoint has seen it stand there settle_s and its cloud forgets the place
+    # it left, or has seen it at another place without a move. None while no move
+    # waits. In memory only, as recent is: a restart drops a waiting move.
+    arrival: Arrival | None = None
     _tree: cKDTree | None = None
     _bounds: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -729,34 +739,46 @@ class ObjectMemory:
 
         A movable track with recent views is boxed on its newest spot (:meth:`_spot`),
         and any other track on its denoised cloud. Once the newest viewpoint has seen
-        the object move, its recent views are only the views since it came to the
-        newest spot (``Track.arrived``), so a stray view of the place it left cannot
-        bring that place back into its box. Its cloud keeps the place it left until
-        the spot's newest view comes ``settle_s`` after the object came there; then
-        the cloud is only the recent views, and the place it left is forgotten. An
-        object put back before then still matches its place. Its cloud also takes in
-        the spot's points again, and keeps them and their clusters through the
-        denoising, so the box always stands in the cloud that matches detections. New
-        geometry marks the track dirty, so the next save writes it.
+        the object move, the track keeps where and when it came to the newest spot
+        (``Track.arrival``), and its recent views are only the views since then, so a
+        stray view of the place it left cannot bring that place back into its box.
+        Its cloud keeps the place it left until the move settles: the spot comes from
+        the arrival's viewpoint, reaches ``spot_views``, is not apart from the spot it
+        arrived at, and its newest view comes ``settle_s`` after the arrival. Then the
+        cloud is only the views since the arrival, and the place it left is forgotten.
+        An object put back before then still matches its place. Another viewpoint, or
+        a lone stray view, never settles a move. When the arrival's viewpoint sees the
+        object at another place without a move, as when it is put back after more than
+        ``move_gap_s``, the move is dropped and the cloud keeps every place. The cloud
+        also takes in the spot's points again, and keeps them and their clusters
+        through the denoising, so the box always stands in the cloud that matches
+        detections. New geometry marks the track dirty, so the next save writes it.
         """
         if track.needs_cleanup and not track.fixed:
             points, spot = track.points, None
             if self._follows_spot(track) and track.recent:
-                views, moved = self._spot(track.recent)
+                views, moved, viewpoint = self._spot(track.recent)
                 spot = largest_cluster(
                     voxel_downsample(np.vstack([view.points for view in views]), self.config.voxel_size),
                     eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points,
                 )
                 if moved:
-                    track.arrived = min(view.stamp for view in views)
-                    track.recent = [view for view in track.recent if view.stamp >= track.arrived]
-                settled = track.arrived is not None and (
-                    max(view.stamp for view in views) - track.arrived >= self.config.settle_s
+                    track.arrival = Arrival(min(view.stamp for view in views), viewpoint, tuple(views))
+                    track.recent = [view for view in track.recent if view.stamp >= track.arrival.stamp]
+                arrival = track.arrival
+                # Only the viewpoint that saw the move, and an agreed spot, say where the object is now.
+                seen_there = (
+                    arrival is not None and len(views) >= self.config.spot_views
+                    and self._same_viewpoint(arrival.camera, viewpoint)
                 )
-                if settled:
-                    track.recent = [view for view in track.recent if view.stamp >= track.arrived]
-                    points = np.vstack([view.points for view in track.recent])
-                    track.arrived = None
+                if seen_there and not _apart(arrival.views, views):
+                    if max(view.stamp for view in views) - arrival.stamp >= self.config.settle_s:
+                        track.recent = [view for view in track.recent if view.stamp >= arrival.stamp]
+                        points = np.vstack([view.points for view in track.recent])
+                        track.arrival = None
+                elif seen_there:
+                    # Elsewhere without a move: put back, or set down, later than move_gap_s.
+                    track.arrival = None
                 points = self._capped(voxel_downsample(np.vstack((points, spot)), self.config.voxel_size))
             kept = largest_cluster(
                 points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points, holding=spot
@@ -771,27 +793,23 @@ class ObjectMemory:
             track.dirty = True
         track.needs_cleanup = False
 
-    def _spot(self, recent: Sequence[View]) -> tuple[list[View], bool]:
-        """The recent views that show where a movable object stands now, and whether it was seen to move there.
+    def _spot(self, recent: Sequence[View]) -> tuple[list[View], bool, np.ndarray | None]:
+        """The recent views that show where a movable object stands now, whether it was seen to move there, and the viewpoint.
 
         Only the views from the newest one's viewpoint count: one localization, so
-        their centres agree while the object stands still. A view's group is the
-        views whose centres lie within ``spot_distance`` of its own. The spot is the
-        group of the newest view whose group reaches ``spot_views``, or else the
-        largest group, the newest view's on a tie. A view with no camera position
-        shares every viewpoint.
+        their centres agree while the object stands still. The viewpoint is the
+        newest view's camera. A view's group is the views whose centres lie within
+        ``spot_distance`` of its own. The spot is the group of the newest view whose
+        group reaches ``spot_views``, or else the largest group, the newest view's on
+        a tie. A view with no camera position shares every viewpoint.
 
         The object was seen to move when the spot reaches ``spot_views`` and so does
         the group of another of these views (:meth:`_left`). Views from other
         viewpoints never count, since their localization may differ by more than a
         move.
         """
-        newest = recent[-1]
-        here = [
-            view for view in recent
-            if view.camera is None or newest.camera is None
-            or float(np.linalg.norm(view.camera - newest.camera)) <= self.config.viewpoint_distance
-        ]
+        viewpoint = recent[-1].camera
+        here = [view for view in recent if self._same_viewpoint(view.camera, viewpoint)]
         centers = np.array([view.center for view in here])
         near = np.linalg.norm(centers[:, None, :] - centers[None, :, :], axis=2) <= self.config.spot_distance
         best = max(range(len(here)), key=lambda i: (min(int(near[i].sum()), self.config.spot_views), here[i].stamp))
@@ -799,7 +817,12 @@ class ObjectMemory:
         others = ~near[best]
         rest = [view for view, other in zip(here, others) if other]
         groups = [[view for view, close in zip(rest, row) if close] for row in near[np.ix_(others, others)]]
-        return spot, len(spot) >= self.config.spot_views and any(self._left(group, spot) for group in groups)
+        moved = len(spot) >= self.config.spot_views and any(self._left(group, spot) for group in groups)
+        return spot, moved, viewpoint
+
+    def _same_viewpoint(self, a: np.ndarray | None, b: np.ndarray | None) -> bool:
+        """Whether two cameras stand within ``viewpoint_distance``. An unknown camera shares any viewpoint."""
+        return a is None or b is None or float(np.linalg.norm(a - b)) <= self.config.viewpoint_distance
 
     def _left(self, group: Sequence[View], spot: Sequence[View]) -> bool:
         """Whether the object left the place a group of views from the spot's viewpoint shows, for the spot.

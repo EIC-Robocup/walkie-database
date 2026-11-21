@@ -1614,6 +1614,93 @@ def test_a_stored_object_seen_while_driving_after_a_restart_follows_its_newest_v
     assert (after_first_shift, len(memory.tracks)) == (-1.15, 1)
 
 
+# A move settles only where it was seen ---------------------------------------------------
+
+PAUSE = (3.0, 0.5, 1.2)  # where the driving robot stops for a while, far from every camera of the drive
+THERE = (1.8, -1.42, 0.9)  # 0.12 m from HERE: a move that still joins the track
+
+
+def drive_up_and_watch_a_lift(memory) -> tuple[float, int]:
+    """The robot drives up while its localization drifts the bottle from y -1.30 to -1.50, and stops.
+
+    From the stop it sees the bottle three times, then lifted 0.12 m aside for three
+    detections (2 s), so one viewpoint saw it move, and the move waits for settle_s.
+    """
+    stamp, camera = drive_by(memory, [(1.8, -1.30 - 0.2 * k / 9, 0.9) for k in range(10)], 1.0, per_round=4)
+    stamp = settle(memory, [(1.8, -1.50, 0.9)] * 3, stamp, camera=PAUSE)
+    stamp = settle(memory, [(1.8, -1.62, 0.9)] * 3, stamp, camera=PAUSE)
+    return stamp, camera
+
+
+def test_a_view_from_another_viewpoint_never_settles_a_move_nor_forgets_the_drift():
+    """Put back while unseen, the bottle is seen once more as the robot drives on, settle_s after the lift."""
+    memory = ObjectMemory()
+    stamp, camera = drive_up_and_watch_a_lift(memory)
+    stamp, camera = drive_by(memory, [(1.8, -1.50, 0.9)], stamp + 2.5, camera)
+    [track] = memory.tracks
+    assert track.points[:, 1].max() > -1.3  # the start of the drift is still in the cloud
+    drive_by(memory, [(1.8, -1.30, 0.9)] * 3, stamp, camera)  # the localization comes back
+    assert memory.tracks == [track]
+
+
+def test_a_bottle_put_back_unseen_after_more_than_move_gap_s_keeps_the_drift_it_was_seen_with():
+    """The stop sees the bottle back at its place 13 s after the lift: no move it saw, and not the place it came to."""
+    memory = ObjectMemory()
+    stamp, camera = drive_up_and_watch_a_lift(memory)
+    stamp = settle(memory, [(1.8, -1.50, 0.9)] * 3, stamp + 12.0, camera=PAUSE)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx((1.8, -1.50), abs=0.015)
+    assert track.points[:, 1].max() > -1.3
+    drive_by(memory, [(1.8, -1.30, 0.9)] * 3, stamp, camera)
+    assert memory.tracks == [track]
+
+
+def test_a_bottle_put_back_unseen_keeps_its_place_when_it_is_set_down_later_where_it_was_held():
+    """A move that no viewpoint saw within move_gap_s keeps every place, as before ADR-0032."""
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [THERE] * 3, stamp)  # one camera saw it move
+    stamp = settle(memory, [HERE] * 3, stamp + 12.0)  # put back unseen, more than move_gap_s later
+    settle(memory, [THERE] * SETTLED, stamp + 12.0)  # and set down again where it was held
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
+    assert track.points[:, 1].max() > -1.3
+
+
+def test_one_stray_detection_from_another_viewpoint_never_drops_the_place_a_bottle_was_put_back_on():
+    """Held aside for 2 s and put back while unseen; settle_s after the move, another viewpoint sees one stray mask there."""
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [THERE] * 3, stamp)
+    stamp = settle(memory, [THERE], stamp + 3.5, camera=(0.9, -0.6, 1.2))
+    [track] = memory.tracks
+    assert track.points[:, 1].max() > -1.3
+    settle(memory, [HERE] * 3, stamp)
+    assert memory.tracks == [track]
+    assert track.box.center[:2] == pytest.approx(HERE[:2], abs=0.015)
+
+
+def test_a_merge_with_one_view_from_another_viewpoint_never_settles_a_move():
+    """A track with one detection from another camera merges into the track whose move waits for settle_s."""
+    memory = ObjectMemory()
+    stamp, _ = drive_up_and_watch_a_lift(memory)
+    [track] = memory.tracks
+    memory.tracks.append(movable(99, views((1.8, -1.50, 0.9), [stamp + 3.0], camera=(0.9, -0.6, 1.2))))
+    memory.maintain(now=stamp + 3.0)
+    assert memory.tracks == [track]
+    assert track.points[:, 1].max() > -1.3
+
+
+def test_a_move_settles_once_it_has_stood_settle_s_where_the_same_viewpoint_saw_it_arrive():
+    """The baseline of the tests above: the same camera, the same place, settle_s later."""
+    memory = ObjectMemory()
+    stamp, _ = drive_up_and_watch_a_lift(memory)
+    settle(memory, [(1.8, -1.62, 0.9)] * 3, stamp, camera=PAUSE)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx((1.8, -1.62), abs=0.015)
+    assert track.points[:, 1].max() < -1.57
+
+
 # Strays, neighbours and large objects --------------------------------------------------
 
 
