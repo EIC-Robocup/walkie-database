@@ -496,7 +496,7 @@ def test_a_still_object_seen_while_driving_keeps_every_view_in_its_cloud():
     assert track.n_detections == 24
     assert np.ptp(track.points[:, 1]) > 0.25
     assert max(box.size[:2]) < 0.09
-    assert box.center[:2] == pytest.approx(track.recent[-1].center[:2], abs=0.015)
+    assert box.center[:2] == pytest.approx(center[:2], abs=0.015)  # the newest view's place
 
 
 def round_bottle(center, seed=0, *, count=600, radius=0.034) -> np.ndarray:
