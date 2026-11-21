@@ -1174,11 +1174,15 @@ def test_a_bottle_carried_in_front_of_a_still_camera_stays_one_track():
     assert track.box.center[1] == pytest.approx(-1.61, abs=0.015)
 
 
-@pytest.mark.parametrize("path", [[(1.8, -1.45, 0.9), HERE],
-                                  [(1.8, -1.45, 0.9), (1.8, -1.6, 0.9), (1.8, -1.45, 0.9), HERE]],
+@pytest.mark.parametrize("path", [[(1.8, -1.42, 0.9), HERE],
+                                  [(1.8, -1.42, 0.9), (1.8, -1.54, 0.9), (1.8, -1.42, 0.9), HERE]],
                          ids=["once", "twice"])
 def test_a_bottle_moved_and_moved_back_in_front_of_a_still_camera_ends_boxed_where_it_started(path):
-    """Back at its place for settle_s, so its cloud forgets every place it was moved to."""
+    """Back at its place for settle_s, so its cloud forgets every place it was moved to.
+
+    Steps of 0.12 m leave each place within dbscan_eps of the next, so only forgetting,
+    not the denoising, takes them out of the cloud.
+    """
     memory = ObjectMemory()
     stamp = watch(memory, [HERE] * 10)
     memory.maintain(now=stamp)
