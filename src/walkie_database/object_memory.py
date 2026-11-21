@@ -171,17 +171,29 @@ class MergeConfig:
     # detection comes at most this long after the newest one of the place it left.
     # Detections came about 0.46 s apart on the robot. A robot that comes back to the
     # same pose on a later visit carries another localization, which can put a still
-    # object a spot away from where the last visit saw it.
+    # object a spot away from where the last visit saw it. Finite and at least 0; 0
+    # never sees a move, so the cloud keeps every place the object stood while its
+    # box still follows it.
     move_gap_s: float = 10.0
     # Seconds. After a move, the cloud keeps the place the object left until the
     # object has been seen at its newest spot this long after it came there. A
     # bottle that a person lifts to look at and puts straight back, or that the hand
-    # lifts and sets down again, still matches its place and stays one track.
+    # lifts and sets down again, still matches its place and stays one track. Finite
+    # and at least 0; 0 forgets the place at the upkeep that sees the move.
     settle_s: float = 5.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS
     ignore_labels: tuple[str, ...] = DEFAULT_IGNORED_LABELS
+
+    def __post_init__(self) -> None:
+        # Neither is a node parameter, but the replay and tests set them. Out of range,
+        # they would change the move rule without a word: a negative or NaN move_gap_s
+        # sees no move, and a NaN settle_s never forgets the place left.
+        for name in ("move_gap_s", "settle_s"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value >= 0):
+                raise ValueError(f"{name} must be finite and at least 0, not {value}.")
 
     def layer_of(self, label: str) -> str:
         return ANCHOR if label in self.anchor_labels else MOVABLE
