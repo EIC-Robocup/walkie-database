@@ -1695,6 +1695,29 @@ def test_two_bottles_side_by_side_each_keep_a_box_the_hand_can_grasp():
             assert all(max(track.box.size[:2]) < 0.09 for track in memory.tracks)
 
 
+def test_a_bottle_that_appears_beside_another_in_one_array_is_not_the_other_moving_there():
+    """Bottle X stands alone, bottle Y appears 0.12 m away in the same array, and X is hidden after it.
+
+    One camera saw X at its place and Y at its own at one instant, so X did not move: the
+    place left must end before the spot begins, not at the same stamp. The two share a
+    track, since 0.12 m lies within match_distance, and its cloud keeps X's place.
+    """
+    memory = ObjectMemory()
+    y_place = (1.8, -1.42, 0.9)
+    stamp = watch(memory, [HERE] * 3)
+    memory.add([seen(bottle(HERE, seed=50), label="bottle", stamp=stamp, camera=CAMERA),
+                seen(bottle(y_place, seed=51), label="bottle", stamp=stamp, camera=CAMERA)])
+    stamp = watch(memory, [y_place] * 2, start=stamp + 1)
+    memory.maintain(now=stamp)  # the spot at Y is agreed beside four views of X
+    # Y stays in view until X's views have left the recent views and it has stood settle_s,
+    # so a move seen above would have forgotten X's place by now.
+    stamp = watch(memory, [y_place] * MergeConfig().recent_views, start=stamp)
+    memory.maintain(now=stamp)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(y_place[:2], abs=0.015)
+    assert track.points[:, 1].max() > -1.3
+
+
 def test_the_measured_jitter_of_a_still_camera_keeps_a_graspable_box():
     """Centres scattered 0.003 m a side: nine in ten within about 0.006 m, as measured on the robot."""
     memory = ObjectMemory()
