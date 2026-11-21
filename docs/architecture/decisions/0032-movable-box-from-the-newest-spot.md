@@ -63,29 +63,39 @@ keep it so:
     Then the track keeps the move's arrival, in memory only: the time of the
     spot's oldest view, the viewpoint that saw the move, and the spot's views.
     The recent views keep only the views since the arrival, from any viewpoint,
-    so a stray view of the old place cannot bring it back into the box later.
-    The cloud waits. It keeps the old place until the move settles: the spot
-    comes from the arrival's viewpoint, has at least `spot_views` views, is not
-    apart from the spot of the arrival, and its newest view comes `settle_s`
-    (5 s) after the arrival. Then the cloud is rebuilt from the recent views
-    since the arrival that are not apart from the spot, and the old place is
-    forgotten, with any stray view of it during the wait. A person who lifts a
-    bottle to look at it and puts it straight back, or a hand that lifts it and
-    sets it down again, does so within a few seconds. The old place still matches
-    when it comes back, so it stays one track.
+    so a stray view of the old place cannot bring it back into the box later. A
+    merge with another track keeps the newest views of both, which can be older
+    than the arrival, and the settle drops those. The cloud waits. It keeps the
+    old place until the move settles: the spot comes from the arrival's
+    viewpoint, has at least `spot_views` views, is not apart from the spot of
+    the arrival, and its newest view comes `settle_s` (5 s) after the arrival.
+    Then the cloud is rebuilt from the recent views since the arrival that are
+    not apart from the spot, and the old place is forgotten, with any stray view
+    of it during the wait. Views from another viewpoint since the arrival, which
+    its localization can put apart from the spot, are dropped too. A person who
+    lifts a bottle to look at it and puts it straight back, or a hand that lifts
+    it and sets it down again, does so within a few seconds. The old place still
+    matches when it comes back, so it stays one track.
 
     Only the viewpoint that saw the move settles it. A view from another
     viewpoint, a lone stray view, or a later spot elsewhere never does: each
-    could forget a place the object never left. A move seen again replaces the
-    arrival, and starts the wait again from the newest spot. When the arrival's
-    viewpoint sees the object at an agreed spot apart from the arrival's, with no
-    move, the arrival is dropped and the cloud keeps every place, as when no move
-    is seen. That is a bottle put back, or set down elsewhere, more than
-    `move_gap_s` after the move. When two tracks merge, the merged track keeps
-    the arrival of either, the newer when both have one. Views from different
-    viewpoints never forget anything, because their localizations can differ by
-    more than a move: a still object seen while the robot drives keeps every view
-    in its cloud.
+    could forget a place the object never left. The exception is a move seen
+    with no camera position: its arrival shares every viewpoint, as such a view
+    does, so any viewpoint settles it. The node's intake always gives a camera
+    position, so only a direct caller of the memory meets it. A move seen again
+    replaces the arrival, and starts the wait again from the newest spot. When
+    the arrival's viewpoint sees the object at an agreed spot apart from the
+    arrival's, with no move, the arrival is dropped and the cloud keeps every
+    place, as when no move is seen. That is a bottle put back, or set down
+    elsewhere, more than `move_gap_s` after the move. The arrival has no time
+    bound: its viewpoint settles it whenever it sees the object at the arrival's
+    spot. When two tracks merge, the merged track keeps the arrival of either,
+    the newer when both have one, and the older one's viewpoint can no longer
+    settle its move. Views from different viewpoints never start or settle a
+    forgetting, because their localizations can differ by more than a move: a
+    still object seen while the robot drives keeps every view in its cloud. A
+    settle by the arrival's viewpoint can still drop their views since the
+    arrival, as above.
 
 - **Keep the spot.** The cloud takes in the spot's points again before it is
   denoised, and keeps them and the clusters they touch. So the box always stands
@@ -123,11 +133,11 @@ where it stood.
   short, and its centre lies toward the camera by up to half the object's depth,
   about 0.02 m for a bottle.
 - After a move seen from one viewpoint, and `settle_s` at the new place seen from
-  the same viewpoint, the cloud holds only the new place. `/walkie_database/objects/cloud` and `get_object` with
-  `include_cloud` show only it. A second bottle set down where the first one stood
-  is another object once the first has moved out of `match_distance` of it and
-  stood `settle_s` at its new place. Before then, it joins the first, as a bottle
-  put straight back does.
+  the same viewpoint, the cloud holds only the new place.
+  `/walkie_database/objects/cloud` and `get_object` with `include_cloud` show only
+  it. A second bottle set down where the first one stood is another object once the
+  first has moved out of `match_distance` of it and stood `settle_s` at its new
+  place. Before then, it joins the first, as a bottle put straight back does.
 - A move that no single viewpoint saw is not told from drift: the robot looked
   away, or came back from elsewhere. The cloud then keeps both places. Matching by
   points keeps the space between them out of the match, but a second object set
@@ -182,11 +192,11 @@ where it stood.
   Without the seed, the replay gives the same score, 23 confirmed tracks and
   relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
-The three cloud rules accept eight costs. Each one is a strict expected failure in
-`tests/test_object_memory.py`, and the last in `tests/test_object_memory_store.py`.
-Only the first two come from the rules. The other six fail with the rule from before
-them too, kept in `tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix
-them:
+The three cloud rules accept eleven costs. Each one is a strict expected failure:
+the last in `tests/test_object_memory_store.py`, the others in
+`tests/test_object_memory.py`. Only the first four come from the rules. The other
+seven fail with the rule from before them too, kept in
+`tests/fixtures/object_memory_0b6177d.py`, and the rules do not fix them:
 
 - A still bottle whose localization drifts round a ring of 0.2 m, and then returns
   inside it, becomes two tracks. A view at the ring's centre lies beyond
@@ -194,6 +204,26 @@ them:
 - A bottle held aside, or set down elsewhere, for longer than `settle_s` in front of
   a still camera, and then put straight back, becomes two tracks when its place lies
   beyond `match_distance` of where it was held. Its cloud forgot that place.
+- A bottle held aside in front of a still camera, and put straight back unseen as
+  the robot leaves, becomes two tracks when the robot comes back to the same pose
+  more than `move_gap_s` later and that visit's localization puts the bottle where
+  it was held. The waiting move has no time bound, so that visit settles it, and the
+  cloud forgets the place the bottle stands. Once the localization corrects, the
+  bottle there starts a second track. Bounding the wait by `move_gap_s` would also
+  stop a real move from settling whenever the robot looks away during `settle_s`,
+  and both cases are rare.
+- A settle drops the views another viewpoint had of the object since the arrival
+  when its localization puts them apart from the settled spot, so that viewpoint's
+  next view can start a second track. In the test, a second stop 0.4 m from the
+  first, whose localization puts the bottle 0.22 m off, sees it twice during the
+  wait. Keeping those views would take more than the settle's filter: 0.22 m from
+  the spot, they are a cluster of their own, which the denoising drops unless it
+  holds them as it holds the spot.
+- When two tracks that each wait on a move merge, the merged track keeps only the
+  newer move. When the older came from another viewpoint, that viewpoint never
+  settles its own move, and the place it saw the bottle leave stays in the cloud,
+  as before this decision. It needs two waiting moves from different viewpoints to
+  merge, and keeping a place is the safe direction.
 - A second bottle set down where a moved one stood, before the moved one has stood
   `settle_s` at its new place, joins it, as before this decision. Without embeddings
   it cannot be told from the first bottle put straight back.
