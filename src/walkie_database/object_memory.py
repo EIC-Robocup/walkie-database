@@ -941,6 +941,10 @@ class ObjectMemory:
         winner.sightings.extend(loser.sightings)
         if self._follows_spot(winner):
             winner.recent = self._newest([*winner.recent, *loser.recent])
+            # A move either track saw still waits. The arrival's viewpoint and spot keep
+            # the other track's views from settling it.
+            arrivals = [arrival for arrival in (winner.arrival, loser.arrival) if arrival is not None]
+            winner.arrival = max(arrivals, key=lambda arrival: arrival.stamp, default=None)
         winner.dirty = True
         winner.needs_cleanup = True
 

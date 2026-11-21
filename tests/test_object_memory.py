@@ -1680,6 +1680,24 @@ def test_one_stray_detection_from_another_viewpoint_never_drops_the_place_a_bott
     assert track.box.center[:2] == pytest.approx(HERE[:2], abs=0.015)
 
 
+def test_a_move_seen_before_a_merge_into_a_stored_object_still_forgets_the_place_it_left():
+    """The track that saw the move is not stored yet, and a stored object whose cloud holds both places takes it."""
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [THERE] * 3, stamp)
+    [mover] = memory.tracks
+    stored = Track(key=50, layer=MOVABLE, points=mover.points.copy(), labels={"bottle": 20}, first_seen=0.0,
+                   last_seen=0.5, n_detections=20, n_views=20, object_id=50, box=Box(HERE, (0.07, 0.19, 0.2)),
+                   dirty=False, needs_cleanup=False)
+    memory.tracks.append(stored)
+    memory.maintain(now=stamp)
+    assert memory.tracks == [stored]
+    settle(memory, [THERE] * SETTLED, stamp)
+    assert memory.tracks == [stored]
+    assert stored.box.center[:2] == pytest.approx(THERE[:2], abs=0.015)
+    assert stored.points[:, 1].max() < -1.37
+
+
 def test_a_merge_with_one_view_from_another_viewpoint_never_settles_a_move():
     """A track with one detection from another camera merges into the track whose move waits for settle_s."""
     memory = ObjectMemory()
