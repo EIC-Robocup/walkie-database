@@ -750,22 +750,23 @@ class ObjectMemory:
         settle drops them. Its cloud keeps the place it left until the move settles:
         the spot comes from the arrival's viewpoint, reaches ``spot_views``, is not
         apart from the spot it arrived at, and its newest view comes ``settle_s``
-        after the arrival. Then the cloud is only the views since the arrival that are
-        not apart from the spot, and the place it left is forgotten, with any stray
-        view of it during the wait. Views from another viewpoint since the arrival
-        that its localization puts apart from the spot are dropped with them. An
-        object put back before then still matches its place. Another viewpoint, or a
-        lone stray view, never settles a move. The one exception is a move seen with no
-        known camera, whose arrival shares every viewpoint, so any viewpoint settles
-        it; the intake always gives a camera position, so only a direct caller meets
-        it. When the arrival's viewpoint sees the object at another place without a
-        move, as when it is put back after more than ``move_gap_s``, the move is
-        dropped and the cloud keeps every place. A waiting move has no time bound: the
-        arrival's viewpoint settles it whenever it sees the object at the arrival's
-        spot, also on a later visit with another localization. The cloud also takes in
-        the spot's points again, and keeps them and their clusters through the
-        denoising, so the box always stands in the cloud that matches detections. New
-        geometry marks the track dirty, so the next save writes it.
+        after the arrival. Then the cloud is only the recent views since the arrival
+        that are not apart from the spot, and the place it left is forgotten, with any
+        stray view of it during the wait. Views from another viewpoint since the
+        arrival that its localization puts apart from the spot are dropped with them.
+        An object put back before then still matches its place. Another viewpoint, or
+        a lone stray view, never settles a move. The exception is an unknown camera,
+        which shares every viewpoint: any viewpoint settles a move seen with no camera
+        position, and views with no camera position settle any move. The intake always
+        gives a camera position, so only a direct caller meets it. When the arrival's
+        viewpoint sees the object at another place without a move, as when it is put
+        back after more than ``move_gap_s``, the move is dropped and the cloud keeps
+        every place. A waiting move has no time bound: the arrival's viewpoint settles
+        it whenever it sees the object at the arrival's spot, also on a later visit with
+        another localization. The cloud also takes in the spot's points again, and keeps
+        them and their clusters through the denoising, so the box always stands in the
+        cloud that matches detections. New geometry marks the track dirty, so the next
+        save writes it.
         """
         if track.needs_cleanup and not track.fixed:
             points, spot = track.points, None

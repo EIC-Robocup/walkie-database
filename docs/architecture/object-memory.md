@@ -265,22 +265,24 @@ Every `merge_period_s` (2 s), the node runs one round:
    keeps the place it left until that viewpoint sees the object at an agreed spot
    (`spot_views`) that is not apart from the spot it arrived at, with the spot's
    newest detection `settle_s` (5 s) after the arrival. So a bottle lifted and put
-   straight back still matches its place. Then the cloud keeps only the detections
-   since the arrival that are not apart from the spot, and the place it left is
-   forgotten, with any stray detection of it during the wait. Another viewpoint's
-   detections since the arrival that its localization puts apart from the spot
-   are dropped too. Another viewpoint, or one stray detection, never settles a
-   move. The exception is a move seen with no camera position, which any viewpoint
-   settles; the node's intake always gives one, so only a direct caller of the
-   memory meets it. When the arrival's viewpoint sees the object at an agreed spot
-   elsewhere without a move, as when it is put back more than `move_gap_s` later,
-   the move is dropped and the cloud keeps every place. The arrival has no time
-   bound: its viewpoint settles it whenever it sees the object at the arrival's spot.
-   A move seen again replaces the arrival, and two tracks that merge keep the newer
-   arrival of the two. Detections from different viewpoints never start or settle a
-   forgetting, since drift between them can be larger than a move, but a settle can
-   drop theirs as above. Then the cloud takes in the spot again, and keeps it and
-   the clusters it touches, so the box never stands apart from the cloud.
+   straight back still matches its place. Then the cloud keeps only the recent
+   detections since the arrival that are not apart from the spot, and the place it
+   left is forgotten, with any stray detection of it during the wait. Another
+   viewpoint's detections since the arrival that its localization puts apart from
+   the spot are dropped too. Another viewpoint, or one stray detection, never
+   settles a move. The exception is an unknown camera, which shares every
+   viewpoint: any viewpoint settles a move seen with no camera position, and
+   detections with no camera position settle any move. The node's intake always
+   gives one, so only a direct caller of the memory meets it. When the arrival's
+   viewpoint sees the object at an agreed spot elsewhere without a move, as when it
+   is put back more than `move_gap_s` later, the move is dropped and the cloud keeps
+   every place. The arrival has no time bound: its viewpoint settles it whenever it
+   sees the object at the arrival's spot. A move seen again replaces the arrival,
+   and two tracks that merge keep the newer arrival of the two. Detections from
+   different viewpoints never start or settle a forgetting, since drift between them
+   can be larger than a move, but a settle can drop theirs as above. Then the cloud
+   takes in the spot again, and keeps it and the clusters it touches, so the box
+   never stands apart from the cloud.
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The
    extent leaves out 2% of the points on each side, so stray points do not stretch
