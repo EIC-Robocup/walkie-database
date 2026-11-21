@@ -402,6 +402,29 @@ def test_a_moved_object_forgets_the_place_it_left():
     assert moved.tracks[0].box.center == pytest.approx(still.tracks[0].box.center, abs=0.005)
 
 
+@pytest.mark.parametrize("value", [-1.0, math.nan, math.inf])
+@pytest.mark.parametrize("name", ["move_gap_s", "settle_s"])
+def test_a_negative_or_non_finite_move_gap_or_settle_time_is_refused(name, value):
+    with pytest.raises(ValueError, match=f"{name} must be finite and at least 0"):
+        MergeConfig(**{name: value})
+
+
+@pytest.mark.parametrize(
+    ("settings", "views_there", "keeps_old_place"),
+    [({}, SETTLED, False), ({"move_gap_s": 0.0}, SETTLED, True), ({}, 3, True), ({"settle_s": 0.0}, 3, False)],
+    ids=["settled", "no move gap", "not settled yet", "no settle time"],
+)
+def test_no_move_gap_never_sees_a_move_and_no_settle_time_forgets_at_once(settings, views_there, keeps_old_place):
+    memory = ObjectMemory(MergeConfig(**settings))
+    there = (1.8, -1.42, 0.9)
+    stamp = watch(memory, [HERE] * 6)
+    watch(memory, [there] * views_there, start=stamp)
+    box = box_of(memory)
+    assert box.center[:2] == pytest.approx(there[:2], abs=0.015)
+    [track] = memory.tracks
+    assert (track.points[:, 1].max() > -1.3) == keeps_old_place
+
+
 def test_a_bottle_set_down_where_a_moved_one_stood_is_another_object():
     """The moved bottle stood settle_s at each new place, so its cloud forgot the places it left."""
     memory = ObjectMemory()
