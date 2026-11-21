@@ -1340,7 +1340,12 @@ def test_a_still_bottle_seen_from_one_pick_pose_on_three_visits_stays_one_track(
         stamp = watch(memory, [(1.8, HERE[1] + offset, 0.9)] * 6, camera=camera, start=stamp)
         memory.maintain(now=stamp)
         stamp += 100.0  # away from the table between visits
-    assert len(memory.tracks) == 1
+    [track] = memory.tracks
+    # Graspable where the newest visit sees it, as wide as the box of one visit.
+    assert track.box.center[:2] == pytest.approx((1.8, HERE[1] - 0.08), abs=0.015)
+    assert max(track.box.size[:2]) < 0.09
+    # The cloud keeps the earlier visits: no visit forgot the place another one saw.
+    assert track.points[:, 1].max() > HERE[1] + 0.05
 
 
 STOP = (1.2, -0.5, 1.2)  # where the robot stops to pick, 0.6 m from the bottle
