@@ -113,9 +113,15 @@ where it stood.
   away, or came back from elsewhere. The cloud then keeps both places. Matching by
   points keeps the space between them out of the match, but a second object set
   down at the old place joins the track.
-- The move is seen only while the recent views still hold `spot_views` views of the
-  old place. They do at the first upkeep after the new spot is agreed, when upkeep
-  comes every 2 s and detections every 0.46 s.
+- The move is seen only when an upkeep still finds `spot_views` views of the old
+  place among the `recent_views` newest, beside the agreed new spot. With upkeep
+  every 2 s and detections every 0.46 s or 0.40 s, a bottle set straight down 0.12 m
+  away was seen to move at every one of 20 upkeep phases. Faster detections, or
+  views of the object on its way, push the old place's views out sooner, and then
+  it depends on when upkeep runs. Detections every 0.30 s missed the move at 5 of
+  the 20 phases. A carry seen for 1, 2 or 3 detections missed it at 1, 6 or 11, and
+  one seen for 5 detections at every phase. A missed move keeps both places in the
+  cloud, as a move no single viewpoint saw does.
 - A correction of the localization's heading while the robot stands still can
   count as a move. It shifts the camera by less than `viewpoint_distance`, but an
   object 2 m out by more than its own width. The cloud then keeps only the views
@@ -147,7 +153,7 @@ where it stood.
   Without the seed, the replay gives the same score, 23 confirmed tracks and
   relations with `settle_s` 5 as with `settle_s` 0, which forgets at once.
 
-The three cloud rules accept five costs. Each one is a strict expected failure in
+The three cloud rules accept six costs. Each one is a strict expected failure in
 `tests/test_object_memory.py`:
 
 - A still bottle whose localization drifts round a ring of 0.2 m, and then returns
@@ -161,6 +167,9 @@ The three cloud rules accept five costs. Each one is a strict expected failure i
   the first bottle put straight back.
 - A bottle picked up and set down more than `move_gap_s` later keeps its old place
   in its cloud, as it did before this decision.
+- A bottle carried in view to a new place, and seen five times in the hand, keeps
+  its old place in its cloud. The carry pushes the old place out of the recent
+  views before any upkeep sees it beside the new spot.
 - A second bottle set down where a moved one stood, 0.15 m from it, joins it when
   neither has an embedding. A quarter of its points lie within `match_distance` of
   the cloud, and with the same label that is enough.

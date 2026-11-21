@@ -530,11 +530,16 @@ explains the output.
   `settle_s` (5 s) at the new one. Then `/walkie_database/objects/cloud` and
   `get_object` with `include_cloud` show only the new place. Before then, a second
   object set down at the old place joins the track, as the first one put straight
-  back would. A move no single viewpoint saw keeps both places in the cloud: the
-  robot looked away, came back later, or saw each place from another pose. A second
-  object set down at the old place then joins the track. An object moved further
-  than `match_distance` from its cloud becomes a new object, and the old one stays
-  where it was: only an unconfirmed track ages out.
+  back would. A move counts as seen only when an upkeep still finds `spot_views`
+  detections of the old place among the `recent_views` newest, beside the new spot.
+  Detections of the object on its way, or detections well under the robot's 0.46 s
+  apart, can push those out first. Whether the move is seen then depends on when
+  upkeep runs, and a carry seen five times in the hand is never seen as a move. A
+  move no single viewpoint saw keeps both places in the cloud: the robot looked
+  away, came back later, saw each place from another pose, or saw the object on its
+  way. A second object set down at the old place then joins the track. An object
+  moved further than `match_distance` from its cloud becomes a new object, and the
+  old one stays where it was: only an unconfirmed track ages out.
 - **Two cases split an object.** A still object whose localization drifts round a
   ring of 0.2 m and then returns inside it becomes two objects. A bottle held aside,
   or set down elsewhere, for longer than `settle_s` in front of a still camera, and

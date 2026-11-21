@@ -1235,6 +1235,26 @@ def test_a_bottle_picked_up_and_set_down_later_forgets_where_it_stood():
     assert track.points[:, 1].max() < -1.4
 
 
+@pytest.mark.xfail(strict=True, reason="the carry's detections push the place it left out of the recent_views newest "
+                                       "before any upkeep sees spot_views of it beside the new spot, so no move is "
+                                       "seen and the cloud keeps both places")
+def test_a_bottle_carried_in_view_to_a_new_place_forgets_where_it_stood():
+    """At the robot's pace, seen five times in the hand on its way 0.3 m aside.
+
+    Upkeep runs after every detection, so no upkeep phase would see more.
+    """
+    memory = ObjectMemory()
+    place, there = np.asarray(HERE), np.asarray(HERE) + (0.0, -0.3, 0.0)
+    carry = [place + (there - place) * (i + 1) / 6 + (0.0, 0.0, 0.1) for i in range(5)]
+    for i, center in enumerate([place] * 12 + carry + [there] * 20):
+        stamp = 1.0 + 0.46 * i
+        memory.add([seen(round_bottle(center, seed=i), label="bottle", stamp=stamp, camera=CAMERA)])
+        memory.maintain(now=stamp)
+    [track] = memory.tracks
+    assert track.box.center[:2] == pytest.approx(there[:2], abs=0.015)
+    assert np.linalg.norm(track.points[:, :2] - place[:2], axis=1).min() > 0.05
+
+
 def stored_bottle(*, seeds=5, detections=9, last_seen=2.0) -> Track:
     """A bottle at HERE as the store loads it after a restart: a cloud and a box, and no recent views."""
     points = voxel_downsample(np.vstack([bottle(HERE, seed=s) for s in range(seeds)]), 0.025)
