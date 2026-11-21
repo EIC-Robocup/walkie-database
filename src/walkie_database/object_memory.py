@@ -13,13 +13,15 @@ Matching (``ObjectMemory.add``)
     points that lie within ``match_distance`` of the track's points. When the track
     answers to the detection's label, it is at least the share of the smaller of the
     two boxes that the boxes have in common, so that a partial view of a large piece
-    of furniture still matches. The visual similarity is the cosine of the two
-    embeddings, clipped at 0. Without both embeddings it is 1 when the track answers
-    to the label, and otherwise ``other_label_similarity`` for a movable track and 0
-    for an anchor. A movable track answers to every label it was ever given; an
-    anchor only to its main label. A detection never joins a track of the other
-    layer: furniture labels make anchors, and every other label makes movable
-    objects. On an equal sum a seeded track wins, then a stored one.
+    of furniture still matches; but not for a movable track (unless ``recent_views``
+    is 0), whose cloud can hold two places with empty space between them. The visual
+    similarity is the cosine of the two embeddings, clipped at 0. Without both
+    embeddings it is 1 when the track answers to the label, and otherwise
+    ``other_label_similarity`` for a movable track and 0 for an anchor. A movable
+    track answers to every label it was ever given; an anchor only to its main label.
+    A detection never joins a track of the other layer: furniture labels make
+    anchors, and every other label makes movable objects. On an equal sum a seeded
+    track wins, then a stored one.
 
 Upkeep (``ObjectMemory.maintain``)
     Every few seconds: each changed track keeps its largest DBSCAN cluster and
@@ -27,8 +29,12 @@ Upkeep (``ObjectMemory.maintain``)
     (:func:`surface_height`). An anchor's box holds its whole cloud. A movable
     track's box holds only its newest spot: of its ``recent_views`` newest
     detections, those from the newest camera viewpoint that agree on where it is
-    (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its cloud also
-    keeps the cluster of that spot, and the whole of it still matches detections.
+    (``viewpoint_distance``, ``spot_distance``, ``spot_views``). Its cloud always
+    holds that spot. Once one viewpoint has seen the object leave one place for
+    another within one stay (``move_gap_s``), its cloud is only the views since it
+    came to the newest one, and the place it left is forgotten. Views from
+    different viewpoints never forget anything, since their localizations can
+    differ by more than a move.
     An unconfirmed track that has not been seen for
     ``ghost_age_s`` is dropped; and two tracks that overlap and look alike merge,
     after which the merged track is cleaned and measured again in the same round.
@@ -140,8 +146,10 @@ class MergeConfig:
     # camera kept a box of 0.38 by 0.27 m, too wide to grasp, with its centre 0.077 m
     # from the bottle. The newest viewpoint also holds the localization the robot
     # uses now, so a grasp aims in the frame it moves in. A movable track keeps this
-    # many of its newest detections for its box; 0 measures the box on the whole
-    # cloud, as anchors are.
+    # many of its newest detections for its box, and forgets the place it left once
+    # one viewpoint has seen it move. 0 measures the box on the whole cloud, as
+    # anchors are, keeps every place in the cloud, and matches by the box around
+    # them, as before ADR-0032.
     recent_views: int = 10
     # Metres. Detections whose cameras stand this close come from one viewpoint.
     viewpoint_distance: float = 0.05
@@ -153,8 +161,16 @@ class MergeConfig:
     # The box holds the newest spot that this many detections from the viewpoint agree
     # on, so one stray mask does not move it, and an object that moves takes this many
     # detections, about 1.4 s on the robot, to move it. Without such a spot, it holds
-    # the largest group, the newest on a tie: a new viewpoint moves it at once.
+    # the largest group, the newest on a tie: a new viewpoint moves it at once. The
+    # object was seen to move when this many of the viewpoint's other detections also
+    # agree, on another place, before the spot and apart from it.
     spot_views: int = 3
+    # Seconds. A move is seen only within one stay at a viewpoint: the spot's oldest
+    # detection comes at most this long after the newest one of the place it left.
+    # Detections came about 0.46 s apart on the robot. A robot that comes back to the
+    # same pose on a later visit carries another localization, which can put a still
+    # object a spot away from where the last visit saw it.
+    move_gap_s: float = 10.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS
@@ -459,6 +475,13 @@ def largest_cluster(
     return points[keep]
 
 
+def _apart(a: Sequence[View], b: Sequence[View]) -> bool:
+    """Whether the points of two groups of views fill horizontal boxes that do not overlap."""
+    pa = np.vstack([view.points for view in a])[:, :2]
+    pb = np.vstack([view.points for view in b])[:, :2]
+    return bool(np.any(pa.min(axis=0) > pb.max(axis=0)) or np.any(pb.min(axis=0) > pa.max(axis=0)))
+
+
 def _box_overlap(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray], pad: float) -> float:
     """The share of the smaller of two axis-aligned boxes that lies in both."""
     low = np.maximum(a[0] - pad, b[0] - pad)
@@ -539,9 +562,15 @@ class ObjectMemory:
             return float(track.box.contains(points, self.config.match_distance).mean())
         distances, _ = track.tree().query(points, distance_upper_bound=self.config.match_distance)
         overlap = float(np.isfinite(distances).mean())
-        if same_label:
+        if same_label and not self._follows_spot(track):
+            # The cloud of an object that moves can hold two places, and a box around
+            # both would take in the empty space between them. It matches by its points.
             overlap = max(overlap, _box_overlap(track.bounds(), bounds, self.config.voxel_size / 2))
         return overlap
+
+    def _follows_spot(self, track: Track) -> bool:
+        """Whether a track is boxed on its newest spot and forgets the places it left (ADR-0032)."""
+        return track.layer == MOVABLE and not track.fixed and self.config.recent_views > 0
 
     def _visual(self, track: Track, label: str, model: str, embedding: np.ndarray | None) -> float:
         mine = track.embedding
@@ -593,7 +622,7 @@ class ObjectMemory:
             else:
                 track.embedding_sum = track.embedding_sum + weight * np.asarray(detection.embedding, dtype=np.float64)
         mean = points.mean(axis=0)
-        if track.layer == MOVABLE and not track.fixed and self.config.recent_views > 0:
+        if self._follows_spot(track):
             camera = None if detection.camera_position is None else np.asarray(detection.camera_position, dtype=np.float64)
             track.recent = self._newest([*track.recent, View(detection.stamp, mean, camera, points)])
         center = tuple(float(v) for v in mean)
@@ -621,7 +650,7 @@ class ObjectMemory:
         return points[keep]
 
     def _newest(self, views: Iterable[View]) -> list[View]:
-        """The recent_views newest of *views*, oldest first. None when recent_views is 0."""
+        """The recent_views newest of *views*, oldest first. [] when recent_views is 0."""
         if self.config.recent_views <= 0:
             return []
         return sorted(views, key=lambda view: view.stamp)[-self.config.recent_views :]
@@ -676,15 +705,29 @@ class ObjectMemory:
         """Denoise a changed track, then measure its box and top surface again.
 
         A movable track with recent views is boxed on its newest spot (:meth:`_spot`),
-        and any other track on its denoised cloud. The cloud keeps its largest cluster
-        and the cluster of the newest spot, so a box never stands apart from the cloud
-        that matches detections. New geometry marks the track dirty, so the next save
-        writes it.
+        and any other track on its denoised cloud. Once the newest viewpoint has seen
+        the object move, its cloud and its recent views are only the views since it
+        came to the newest spot: the place it left is forgotten, and a stray view of
+        it cannot bring it back. Its cloud also takes in the spot's points again, and
+        keeps them and their clusters through the denoising, so the box always stands
+        in the cloud that matches detections. New geometry marks the track dirty, so
+        the next save writes it.
         """
         if track.needs_cleanup and not track.fixed:
-            spot = self._spot_points(track)
+            points, spot = track.points, None
+            if self._follows_spot(track) and track.recent:
+                views, moved = self._spot(track.recent)
+                spot = largest_cluster(
+                    voxel_downsample(np.vstack([view.points for view in views]), self.config.voxel_size),
+                    eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points,
+                )
+                if moved:
+                    since = min(view.stamp for view in views)
+                    track.recent = [view for view in track.recent if view.stamp >= since]
+                    points = np.vstack([view.points for view in track.recent])
+                points = self._capped(voxel_downsample(np.vstack((points, spot)), self.config.voxel_size))
             kept = largest_cluster(
-                track.points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points, holding=spot
+                points, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points, holding=spot
             )
             track.set_points(kept)
             measured = kept if spot is None else spot
@@ -696,15 +739,8 @@ class ObjectMemory:
             track.dirty = True
         track.needs_cleanup = False
 
-    def _spot_points(self, track: Track) -> np.ndarray | None:
-        """The denoised points of a movable track's newest spot, or None for a track boxed on its cloud."""
-        if track.layer != MOVABLE or self.config.recent_views <= 0 or not track.recent:
-            return None
-        spot = voxel_downsample(np.vstack([view.points for view in self._spot(track.recent)]), self.config.voxel_size)
-        return largest_cluster(spot, eps=self.config.dbscan_eps, min_points=self.config.dbscan_min_points)
-
-    def _spot(self, recent: Sequence[View]) -> list[View]:
-        """The recent views that show where a movable object stands now.
+    def _spot(self, recent: Sequence[View]) -> tuple[list[View], bool]:
+        """The recent views that show where a movable object stands now, and whether it was seen to move there.
 
         Only the views from the newest one's viewpoint count: one localization, so
         their centres agree while the object stands still. A view's group is the
@@ -712,6 +748,11 @@ class ObjectMemory:
         group of the newest view whose group reaches ``spot_views``, or else the
         largest group, the newest view's on a tie. A view with no camera position
         shares every viewpoint.
+
+        The object was seen to move when the spot reaches ``spot_views`` and so does
+        the group of another of these views (:meth:`_left`). Views from other
+        viewpoints never count, since their localization may differ by more than a
+        move.
         """
         newest = recent[-1]
         here = [
@@ -722,7 +763,27 @@ class ObjectMemory:
         centers = np.array([view.center for view in here])
         near = np.linalg.norm(centers[:, None, :] - centers[None, :, :], axis=2) <= self.config.spot_distance
         best = max(range(len(here)), key=lambda i: (min(int(near[i].sum()), self.config.spot_views), here[i].stamp))
-        return [view for view, close in zip(here, near[best]) if close]
+        spot = [view for view, close in zip(here, near[best]) if close]
+        others = ~near[best]
+        rest = [view for view, other in zip(here, others) if other]
+        groups = [[view for view, close in zip(rest, row) if close] for row in near[np.ix_(others, others)]]
+        return spot, len(spot) >= self.config.spot_views and any(self._left(group, spot) for group in groups)
+
+    def _left(self, group: Sequence[View], spot: Sequence[View]) -> bool:
+        """Whether the object left the place a group of views from the spot's viewpoint shows, for the spot.
+
+        The group must reach ``spot_views``, as the spot does: one camera, so one
+        localization, showed the object at two places. It must also end before the
+        spot begins, since a group seen between the spot's views is a second object
+        beside it; lie apart from the spot, since views that overlap it are drift or
+        a partial view of a large object; and end at most ``move_gap_s`` before the
+        spot begins, since a later visit to the same pose carries another
+        localization.
+        """
+        if len(group) < self.config.spot_views:
+            return False
+        gap = min(view.stamp for view in spot) - max(view.stamp for view in group)
+        return 0.0 < gap <= self.config.move_gap_s and _apart(group, spot)
 
     def _merge_duplicates(self, result: Maintenance) -> None:
         merged_any = True
@@ -819,7 +880,7 @@ class ObjectMemory:
             elif winner.model == loser.model:
                 winner.embedding_sum = winner.embedding_sum + loser.embedding_sum
         winner.sightings.extend(loser.sightings)
-        if winner.layer == MOVABLE and not winner.fixed and self.config.recent_views > 0:
+        if self._follows_spot(winner):
             winner.recent = self._newest([*winner.recent, *loser.recent])
         winner.dirty = True
         winner.needs_cleanup = True
