@@ -100,22 +100,29 @@ def test_without_recent_views_and_for_anchors_the_old_rule_holds_byte_for_byte(r
     )
 
 
-# A table under the same drift agreed too when the change was made. It takes about 9 s.
-@pytest.mark.parametrize("settings", [{"recent_views": 0}, {"recent_views": 0, "dbscan_eps": 0.05}],
-                         ids=["default", "tighter dbscan"])
-def test_without_recent_views_a_drifting_bottle_and_its_neighbour_match_the_old_rule_exactly(reference, settings):
+# Movable bottles with recent_views 0, and a table with the default config. The table
+# takes about 8 s, the bottles under 1 s each.
+@pytest.mark.parametrize(
+    ("label", "size", "count", "settings"),
+    [
+        ("bottle", (0.07, 0.07, 0.2), 300, {"recent_views": 0}),
+        ("bottle", (0.07, 0.07, 0.2), 300, {"recent_views": 0, "dbscan_eps": 0.05}),
+        ("table", (0.5, 0.6, 0.4), 1500, {}),
+    ],
+    ids=["default", "tighter dbscan", "table"],
+)
+def test_a_drifting_object_and_its_neighbour_match_the_old_rule_exactly(reference, label, size, count, settings):
     def run(module):
         memory = module.ObjectMemory(module.MergeConfig(**settings))
         rng = np.random.default_rng(11)
-        size = (0.07, 0.07, 0.2)
         for step in range(60):
             c = (1.8 + rng.normal(0, 0.05), -1.3 + 0.004 * step + rng.normal(0, 0.03), 0.9)
             camera = (0.4 + 0.1 * (step // 5), -0.1, 1.2)
-            detections = [module.MapDetection(label="bottle", score=0.9, points=blob(c, size, count=300, seed=step),
+            detections = [module.MapDetection(label=label, score=0.9, points=blob(c, size, count=count, seed=step),
                                               stamp=float(step), view_quality=0.5, camera_position=camera)]
             if step % 7 == 3:
                 detections.append(module.MapDetection(
-                    label="bottle", score=0.9, points=blob((c[0] + 0.12, c[1], c[2]), size, count=200, seed=500 + step),
+                    label=label, score=0.9, points=blob((c[0] + 0.12, c[1], c[2]), size, count=200, seed=500 + step),
                     stamp=float(step), view_quality=0.5, camera_position=camera))
             memory.add(detections)
             if step % 3 == 2:
