@@ -1,9 +1,10 @@
 """The object memory beside its copy from before ADR-0032's forgetting, and a simulated drive.
 
 With recent_views 0, and for anchors, the memory must give what the copy in
-tests/fixtures/object_memory_0b6177d.py gives, to the last byte. A drive past four
-small objects while the localization drifts must give the number of tracks that
-copy gives.
+tests/fixtures/object_memory_0b6177d.py gives, to the last byte. On the sampled
+drives past four small objects while the localization drifts, it gives the number of
+tracks that copy gives. That is not an invariant: on another drive the new rule can
+fold a drift phantom into the object it came from, and give fewer tracks.
 """
 
 import hashlib
@@ -187,9 +188,12 @@ def drive_four_laps(drift, seed, *, same_label, stop) -> int:
     return len(memory.confirmed())
 
 
-# The tracks 0b6177d gives, recorded once. Seeds 0 to 5 of all twelve drives gave the
-# same counts before and after the change; these are the runs where a move rule that
-# took a stop's still frames for a move would split an object.
+# The tracks 0b6177d gives, recorded once: five stop runs, where a move rule that took
+# a stop's still frames for a move would change the count, and three driving runs as
+# controls. Of seeds 0 to 8 of all twelve drives, the counts matched 0b6177d on all
+# but two. Seed 8 snapback without a stop gives 3 tracks where 0b6177d gives 4, named
+# or all called bottles: 0b6177d's fourth is a phantom of 14 drifted views of the cup,
+# with no point within 0.06 m of any true object, which the new rule folds into the cup.
 @pytest.mark.parametrize(
     ("drift", "seed", "same_label", "stop", "tracks"),
     [
