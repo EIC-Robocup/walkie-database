@@ -1829,6 +1829,28 @@ def test_a_merged_track_forgets_where_it_stood_once_the_camera_that_saw_its_olde
     assert first.points[:, 1].max() < -1.37
 
 
+@pytest.mark.xfail(strict=True, reason="a waiting move has no time bound, so the camera that saw it, back after more "
+                                       "than move_gap_s with a localization that puts the bottle where it arrived, "
+                                       "settles it although the bottle was put back unseen, and the cloud forgets "
+                                       "the place it stands")
+def test_a_bottle_put_back_unseen_and_seen_where_it_was_held_on_a_later_visit_stays_one_track():
+    """Held 0.20 m aside for three detections, then put straight back unseen as the robot leaves.
+
+    The robot comes back to the same camera pose 26 s later, more than move_gap_s.
+    This visit's localization puts the bottle 0.20 m off, where it was held (a 6
+    degree yaw error at 1.84 m). Then the localization corrects.
+    """
+    memory = ObjectMemory()
+    stamp = settle(memory, [HERE] * 10, 1.0)
+    stamp = settle(memory, [(1.8, -1.40, 0.9)], stamp)  # on its way up
+    settle(memory, [(1.8, -1.50, 0.9)] * 3, stamp)  # held aside: one camera saw it move
+    stamp = settle(memory, [(1.8, -1.50, 0.9)] * 3, 40.0)  # the later visit
+    [track] = memory.tracks
+    assert track.points[:, 1].max() > -1.3  # the place it stands is still in the cloud
+    settle(memory, [HERE] * 3, stamp + 5.0)
+    assert memory.tracks == [track]
+
+
 # Strays, neighbours and large objects --------------------------------------------------
 
 
