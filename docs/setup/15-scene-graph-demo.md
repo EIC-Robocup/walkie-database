@@ -182,20 +182,31 @@ arrays of `chula-drive-01` takes 60 to 80 s. The summary it prints:
     object should rest on the furniture whose outline holds its centre and whose
     top is 2 cm above to 5 cm below its bottom.
 
-With the defaults and the step 1 seed, `chula-drive-01` gives 10 of 12 objects at 1.0
-track each, 9 of 9 pieces of furniture at 1.0 anchor each, and 8 right `on` relations
-out of 8. It states 12 `on` relations: the other 4 rest on the shelf's levels below
-its top, which the truth file does not score. No anchor stands for no furniture:
-the walls and the door that the detector calls chairs and cabinets are held back
-as slabs ([ADR-0029](../architecture/decisions/0029-walls-named-as-furniture.md)).
-The two objects missed are on the
-shelf's inner level and on the bar. The boxes of movable objects are several times
-as wide as the objects: each box holds every view, and the simulation's
-localization drifted by about 0.2 m late in the drive
+With the step 1 seed and `--set recent_views=0`, which boxes a movable object on
+every view it had, `chula-drive-01` gives 10 of 12 objects at 1.0 track each, 9 of 9
+pieces of furniture at 1.0 anchor each, and 8 right `on` relations out of 8. It states
+12 `on` relations: the other 4 rest on the shelf's levels below its top, which the
+truth file does not score. No anchor stands for no furniture: the walls and the door
+that the detector calls chairs and cabinets are held back as slabs
+([ADR-0029](../architecture/decisions/0029-walls-named-as-furniture.md)). The two
+objects missed are on the shelf's inner level and on the bar. Those boxes are several
+times as wide as the objects (0.30 by 0.21 m for a water bottle): each holds every
+view, and the simulation's localization drifted by about 0.2 m late in the drive
 ([Known limits](../architecture/object-memory.md#known-limits)).
 
-Without `--seed`, the furniture splits into 1.22 anchors each and 7 of the 8 `on`
-relations are right, with none wrong. The detector never sees the coffee table, so
+With the defaults, each movable box holds only the object's newest spot
+([ADR-0032](../architecture/decisions/0032-movable-box-from-the-newest-spot.md)).
+The boxes come out the objects' size (0.07 by 0.05 m for the same bottle), but they
+lie where the last views put them, 0.15 to 0.20 m from the truth for five objects
+that the camera saw until late in the drive. The score's 0.15 m radius then finds 5
+of 12 objects, at 1.2 tracks each, and 4 right `on` relations. The relations
+themselves are the same as with `recent_views=0`, except that the mug on the coffee
+table lies 1 cm outside its outline and gets none.
+
+Without `--seed` and with `--set recent_views=0`, the furniture splits into 1.22
+anchors each and 7 of the 8 `on` relations are right, with none wrong. With the
+defaults, the relations are the same, and the score finds the same 5 of 12 objects.
+The detector never sees the coffee table, so
 the mug on it gets no `on` relation. The score still counts the coffee table found,
 because stray points of the sofa stretch the sofa's anchor over its footprint. A
 strip of the sofa that the detector calls a table becomes an anchor of its own.

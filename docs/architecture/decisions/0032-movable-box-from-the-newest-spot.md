@@ -65,6 +65,13 @@ about 0.46 s apart (median), so three agreeing detections move the box in about
 - With drift, a box reported in the map lies where the newest view puts it, not
   where the object is. A client that drives back to an object after the
   localization has changed should look again first.
+- On the `chula-drive-01` replay with the furniture seeded, the boxes of movable
+  objects shrank to the objects' size (a water bottle's from 0.30 by 0.21 m to 0.07
+  by 0.05 m). Five centres moved 0.05 to 0.11 m toward where the drifted last views
+  put them, 0.15 to 0.20 m from the truth, so the replay's score, which matches an
+  object within 0.15 m of its true centre, fell from 10 to 5 of 12 objects found.
+  The `on` relations stayed the same but one: the mug on the coffee table now lies
+  1 cm outside the table's outline.
 
 **See also:** [Object memory: upkeep](/architecture/object-memory.md#5-upkeep),
 [ADR-0025](/architecture/decisions/0025-merge-by-overlap-and-label.md),
