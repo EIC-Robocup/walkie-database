@@ -1678,8 +1678,8 @@ def test_one_view_from_the_viewpoint_that_saw_the_move_never_settles_it():
     memory = ObjectMemory()
     stamp = settle(memory, [HERE] * 10, 1.0)
     stamp = settle(memory, [THERE] * 3, stamp)
-    stamp, _ = drive_by(memory, [HERE] * 8, stamp)  # the robot's own views push the move's views out
-    settle(memory, [THERE], stamp)
+    stamp, _ = drive_by(memory, [HERE] * 8, stamp)  # the drive's views push the oldest of the move's three out
+    settle(memory, [THERE], stamp)  # and the stray mask a second, so one is left beside it
     [track] = memory.tracks
     assert track.points[:, 1].max() > -1.3
 
@@ -1740,7 +1740,11 @@ def test_a_move_seen_before_a_merge_into_a_stored_object_still_forgets_the_place
 
 
 def test_a_merged_track_keeps_the_newer_of_two_waiting_moves():
-    """Two tracks of one bottle each saw a move, 17 s apart, so the merge sees no move between their places."""
+    """Two tracks of one bottle each saw a move, their arrivals 19 s apart.
+
+    The first track's newest view comes 17 s, more than move_gap_s, before the second
+    track's arrival, so the merge sees no move between their places.
+    """
     stored = ObjectMemory()
     stamp = settle(stored, [HERE] * 10, 1.0)
     settle(stored, [THERE] * 3, stamp)
