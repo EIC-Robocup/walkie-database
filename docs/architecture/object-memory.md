@@ -270,18 +270,19 @@ Every `merge_period_s` (2 s), the node runs one round:
    left is forgotten, with any stray detection of it during the wait. Another
    viewpoint's detections since the arrival that its localization puts apart from
    the spot are dropped too. Another viewpoint, or one stray detection, never
-   settles a move. The exception is an unknown camera, which shares every
-   viewpoint: any viewpoint settles a move seen with no camera position, and
-   detections with no camera position settle any move. The node's intake always
-   gives one, so only a direct caller of the memory meets it. When the arrival's
-   viewpoint sees the object at an agreed spot elsewhere without a move, as when it
-   is put back more than `move_gap_s` later, the move is dropped and the cloud keeps
-   every place. The arrival has no time bound: its viewpoint settles it whenever it
-   sees the object at the arrival's spot. A move seen again replaces the arrival,
-   and two tracks that merge keep the newer arrival of the two. Detections from
-   different viewpoints never start or settle a forgetting, since drift between them
-   can be larger than a move, but a settle can drop theirs as above. Then the cloud
-   takes in the spot again, and keeps it and the clusters it touches, so the box
+   settles a move. The exception is an unknown viewpoint (no recent detection has a
+   camera position), which shares every viewpoint: any viewpoint settles a move
+   seen from an unknown viewpoint, and a spot from an unknown viewpoint settles any
+   move. The node's intake always gives a camera position, so only a direct caller
+   of the memory meets it. When the arrival's viewpoint sees the object at an
+   agreed spot elsewhere without a move, as when it is put back more than
+   `move_gap_s` later, the move is dropped and the cloud keeps every place. The
+   arrival has no time bound: its viewpoint settles it whenever it sees the object
+   at the arrival's spot. A move seen again replaces the arrival, and two tracks
+   that merge keep the newer arrival of the two. Detections from different
+   viewpoints never start or settle a forgetting, since drift between them can be
+   larger than a move, but a settle can drop theirs as above. Then the cloud takes
+   in the spot again, and keeps it and the clusters it touches, so the box
    never stands apart from the cloud.
 2. **Box.** The track gets an upright box: PCA on `x` and `y` only, so it turns
    about the vertical axis but always stands upright, and does not jitter. The

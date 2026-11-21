@@ -80,22 +80,23 @@ keep it so:
     Only the viewpoint that saw the move settles it. A view from another
     viewpoint, a lone stray view, or a later spot elsewhere never does: each
     could forget a place the object never left. The exception is an unknown
-    camera, which shares every viewpoint: any viewpoint settles a move seen with
-    no camera position, and views with no camera position settle any move. The
-    node's intake always gives a camera position, so only a direct caller of the
-    memory meets it. A move seen again replaces the arrival, and starts the wait
-    again from the newest spot. When the arrival's viewpoint sees the object at
-    an agreed spot apart from the arrival's, with no move, the arrival is
-    dropped and the cloud keeps every place, as when no move is seen. That is a
-    bottle put back, or set down elsewhere, more than `move_gap_s` after the
-    move. The arrival has no time bound: its viewpoint settles it whenever it
-    sees the object at the arrival's spot. When two tracks merge, the merged
-    track keeps the arrival of either, the newer when both have one, and the
-    older one's viewpoint can no longer settle its move. Views from different
-    viewpoints never start or settle a forgetting, because their localizations
-    can differ by more than a move: a still object seen while the robot drives
-    keeps every view in its cloud. A settle by the arrival's viewpoint can still
-    drop their views since the arrival, as above.
+    viewpoint (no recent view has a camera position), which shares every
+    viewpoint: any viewpoint settles a move seen from an unknown viewpoint, and a
+    spot from an unknown viewpoint settles any move. The node's intake always
+    gives a camera position, so only a direct caller of the memory meets it. A
+    move seen again replaces the arrival, and starts the wait again from the
+    newest spot. When the arrival's viewpoint sees the object at an agreed spot
+    apart from the arrival's, with no move, the arrival is dropped and the cloud
+    keeps every place, as when no move is seen. That is a bottle put back, or
+    set down elsewhere, more than `move_gap_s` after the move. The arrival has
+    no time bound: its viewpoint settles it whenever it sees the object at the
+    arrival's spot. When two tracks merge, the merged track keeps the arrival of
+    either, the newer when both have one, and the older one's viewpoint can no
+    longer settle its move. Views from different viewpoints never start or
+    settle a forgetting, because their localizations can differ by more than a
+    move: a still object seen while the robot drives keeps every view in its
+    cloud. A settle by the arrival's viewpoint can still drop their views since
+    the arrival, as above.
 
 - **Keep the spot.** The cloud takes in the spot's points again before it is
   denoised, and keeps them and the clusters they touch. So the box always stands
