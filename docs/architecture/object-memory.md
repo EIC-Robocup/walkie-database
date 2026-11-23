@@ -421,6 +421,7 @@ All are read-only, and read once at start in memory mode.
 | `other_label_similarity` | 0.5 | The visual value of another label for a movable track, in [0, 1]. 0 means only the same label joins without vectors |
 | `slab_thickness` | 0.05 | Metres. An anchor the memory made is not stored while more than half of its measured detections are thinner. Finite and at least 0; 0 turns the rule off, with its need for measured detections |
 | `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, keeps every place in the cloud and matches by the box around them, as before ADR-0032 |
+| `gripper_frames` | `[openarm_right_hand_tcp, openarm_left_hand_tcp]` | The hands' TF frames a `set_object_state` grasp may name. At least one, none blank |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
@@ -446,9 +447,29 @@ never parses the key. An agent's tool for a
 language model strips the poses, and reports sizes only for a measured box
 ([For agent clients](database.md#for-agent-clients)).
 
-`/walkie_database/objects/snapshot` is still the store as it was at start, with
-`sequence` 0. The memory's changes reach viewers through the markers, and clients
-through the services.
+`/walkie_database/objects/snapshot` is the store as it was at start, with
+`sequence` 0, and is published again with the next `sequence` after each
+`set_object_state` change. The memory's other changes reach viewers through the
+markers, and clients through the services.
+
+### Held, missing and handed over
+
+A skill reports through `set_object_state` that the robot grasped an object, lost
+it from the hand, put it down at an unknown place, or handed it over. The row
+changes first, in one transaction with an `object_event` and the request's ledger
+row, and the memory's track follows once that has committed.
+
+- A `held` object keeps its points in memory but takes no detection and merges with
+  nothing, so the cup in the hand never grows a second track or stretches its box.
+  Its box is not valid and it rests on nothing. It reloads after a restart, and turns
+  `missing` after `held_timeout_s` (600 s) with no new state.
+- A `missing` object has no box or points in memory and a `p_exist` of 0.1. A cup
+  seen at its old place again is a new object.
+- A `handed_over` object leaves the memory. Its row stays for `get_object` and the
+  audit, and a default search leaves it out.
+
+The markers and the cloud show present objects only, and `find_objects` returns
+present objects only.
 
 ### RViz and Foxglove
 
@@ -509,9 +530,10 @@ explains the output.
 
 ## Known limits
 
-- **Objects never expire.** An object that is taken away stays `present` at its last
-  place. Nothing sets `missing`, and the writes that would (`set_object_state`,
-  `report_sighting`) still answer `NOT_READY`.
+- **Objects never expire on their own.** An object that someone else takes away stays
+  `present` at its last place. Only the robot's own grasp, lost grip, place or hand
+  over (`set_object_state`) and a held object's timeout move an object out of
+  `present`, and `report_sighting` still answers `NOT_READY`.
 - **Top surfaces only.** A shelf's inner levels are not found, so an object inside a
   shelf gets no relation, and the memory never stores `inside`.
 - **The detector's labels set the layers.** A strip of the sofa that the detector

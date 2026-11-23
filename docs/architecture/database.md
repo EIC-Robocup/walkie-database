@@ -197,9 +197,11 @@ Each `RememberedObject` is one row of `object`:
 A request searches exactly one map: the one it names, or else the node's
 `map_id` parameter. Objects in other maps have coordinates in another
 frame, so they are never returned
-([ADR-0008](decisions/0008-coordinates-in-a-named-map.md)). A merged or discarded
-object is not returned either, and neither is an anchor with no measured box, because
-this type cannot say that it has none. The call fails,
+([ADR-0008](decisions/0008-coordinates-in-a-named-map.md)). Only a `present` object
+is returned: this type has no state, so a held, missing or handed-over object, or a
+tombstone, would read as one still at its last place, and an old `candidate` row as
+a checked one. An anchor with no measured box is not returned either, because this
+type cannot say that it has none. The call fails,
 with `success` false, in two cases:
 
 - The request and the parameter are both empty. `message` says that the
@@ -479,7 +481,7 @@ first.
 | `remember_event`, `find_events`    | `RememberEvent`, `FindEvents`                             | The task's event log ([Events through the node](#events-through-the-node)) |
 | `localize_objects`                 | `LocalizeObjects`                                         | Stateless centroids of supplied clouds, at their stamp, by the [rules on the object memory page](object-memory.md#localizeobjects). Stores nothing |
 | `get_store_status`                 | `GetStoreStatus`                                          | A read-only probe of the mode, map, schema and store. Served in both modes |
-| `set_object_state`                 | `SetObjectState`                                          | `NOT_READY` until the fusion core lands. It keeps no row           |
+| `set_object_state`                 | `SetObjectState`                                          | A skill's report that an object was grasped (`grasp_succeeded`), lost from the hand (`grip_lost`), put down at an unknown place (`place_succeeded` with no pose) or handed over (`hand_over_succeeded`). Idempotent by `request_id`, `CONFLICT` on a stale `expected_revision`, `INVALID` for another hand than the one holding it, `UNSUPPORTED` for other operations and a pose. The row, an `object_event` and the request commit together, then the memory, markers and snapshot follow |
 | `report_sighting`                  | `ReportSighting`                                          | `NOT_READY` until the fusion core lands. It keeps no row           |
 | `arena_reset`                      | `ArenaReset`                                              | `NOT_READY` until the fusion core lands. It never restores a file  |
 | `submit_detections`                | `SubmitDetections`                                        | `NOT_READY` until the fusion core lands. It keeps no row           |
@@ -601,8 +603,9 @@ In memory mode, the node publishes `/walkie_database/objects/snapshot` once, as
 JSON in a `std_msgs/String`, reliable, transient local and depth 1. A subscriber
 that starts later still gets it. On the wall clock it is sent at start, after a
 fresh seed's anchors are stamped. In a sim it waits for the first `/clock` sample,
-so its times are sim times. `sequence` is 0. It is the store as it was at start:
-the object memory's later changes reach viewers through its
+so its times are sim times. `sequence` is 0. It is the store as it was at start,
+and each change by `set_object_state` publishes it again with the next `sequence`.
+The object memory's other changes reach viewers through its
 [markers](object-memory.md#rviz-and-foxglove) and clients through the reads.
 
 ```json
@@ -742,7 +745,7 @@ reads, and stores nothing ([Object queries](#object-queries)).
 | `fingerprint_weight`                  | 0           | How much evidence the stored embedding holds: the length of the score-weighted sum it is the direction of. A seeded vector counts as one crop (1.0). |
 | `anchor_node_id`, `anchor_offset`     | None        | Unused for now: a pose relative to a saved map node                          |
 | `merged_into`, `split_from`           | None        | Links to the object that took over, or the one this came from. Set to none when that object is deleted. |
-| `gripper_frame`                       | None        | Reserved for a held object                                                   |
+| `gripper_frame`                       | None        | The TF frame of the hand holding a `held` object, one of the node's `gripper_frames`. None in every other state |
 | `expected_pose`, `expected_surface_key` | None      | Reserved for a planned place                                                 |
 | `enclosed`                            | 0           | 1 for an anchor that can hold things inside, such as a fridge. Migration 0006. |
 | `catalogue_id`                        | None        | The `object_catalogue` item it is. Set to none when the item is deleted. Migration 0006. |

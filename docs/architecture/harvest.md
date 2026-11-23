@@ -357,9 +357,11 @@ same rule:
 - `remember_event` writes a line to the task's log, and `find_events` returns
   lines that can carry a `person_id`. Both belong on the never-list with the
   people services, until a reviewed atomic is meant to call them.
-- `set_object_state`, `report_sighting`, `arena_reset`, `submit_detections` and
-  `describe_object` answer `NOT_READY` and keep nothing today. They will write once
-  object memory exists, so the never-list should name them now.
+- `set_object_state` writes an object's state in memory mode. Only a grasp, place
+  or hand-over skill should call it, never a language model's tool.
+- `report_sighting`, `arena_reset`, `submit_detections` and `describe_object`
+  answer `NOT_READY` and keep nothing today. They will write once they are built, so
+  the never-list should name them now.
 
 In memory mode, the node subscribes to vision's arrays on `/walkie_vision/objects`
 and publishes `/walkie_database/objects/snapshot`. The subscription stays covered
