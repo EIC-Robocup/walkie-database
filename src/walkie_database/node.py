@@ -33,20 +33,26 @@ processes read through its topics and services:
 ``~/remember_event`` and ``~/find_events``
     The task's log. The node adds the clock, the robot's pose and its room (ADR-0022).
 
+``~/set_object_state``
+    A skill reports that the robot grasped an object, lost it from the hand, put it
+    down at an unknown place, or handed it over. The store and the object memory
+    change at once, and the markers, cloud and snapshot are published again.
+
 ``~/get_store_status``
     What this store is and what is switched on. It answers in either mode.
 
 ``~/objects/snapshot`` (``std_msgs/String``)
-    The store's objects as JSON, published once when the anchors are stamped. Only
-    memory mode publishes it. Transient local, so a late subscriber still gets it.
+    The store's objects as JSON, published when the anchors are stamped, and again
+    with the next sequence after each state change. Only memory mode publishes it.
+    Transient local, so a late subscriber still gets it.
 
 ``~/objects/markers`` (``visualization_msgs/MarkerArray``) and ``~/objects/cloud`` (``sensor_msgs/PointCloud2``)
-    The object memory's confirmed objects in the map frame: a box and a label each,
-    the ``on`` relations, and the merged points. Only memory mode publishes them,
-    after each round of upkeep that changed something. Transient local (ADR-0013).
+    The object memory's confirmed present objects in the map frame: a box and a
+    label each, the ``on`` relations, and the merged points. Only memory mode
+    publishes them, after each round of upkeep and each state change that changed
+    something. Transient local (ADR-0013).
 
-``~/set_object_state``, ``~/report_sighting``, ``~/arena_reset``,
-``~/submit_detections`` and ``~/describe_object``
+``~/report_sighting``, ``~/arena_reset``, ``~/submit_detections`` and ``~/describe_object``
     Their types are final, and they answer NOT_READY until they are built. They
     read nothing and keep nothing.
 
@@ -71,9 +77,10 @@ deduplicates its objects, measures the anchors' top surfaces, and writes the
 confirmed objects and their ``on`` relations in one transaction
 (``walkie_database.object_memory.persistence``). ``confirm_views``, ``anchor_labels``,
 ``ignore_labels``, ``match_distance``, ``other_label_similarity``,
-``slab_thickness`` and ``recent_views`` tune the merging (docs/architecture/object-memory.md#parameters). On shutdown it saves
-once more. Without memory mode there is no subscription, and the services that
-need a map answer NOT_READY.
+``slab_thickness`` and ``recent_views`` tune the merging (docs/architecture/object-memory.md#parameters).
+``gripper_frames`` names the TF frames of the robot's hands that a grasp may name.
+On shutdown it saves once more. Without memory mode there is no subscription, and
+the services that need a map answer NOT_READY.
 
 Every start commits a new ``store_id``. Timestamps come from the node's clock, so
 in a simulation they are sim time.
@@ -182,7 +189,8 @@ _NANOSEC_PER_S = 1_000_000_000
 # Every position query filters by map (ADR-0008). An empty label matches
 # every object. COLLATE NOCASE compares ASCII letters ignoring case, so "Cup"
 # finds "cup". RememberedObject has a position and no state, so a seeded anchor
-# with no measured box, or a tombstone, would read as an object at the origin.
+# with no measured box would read as an object at the origin, and a held, missing
+# or handed-over object, or a tombstone, as one still at its last place.
 _FIND_OBJECTS_SQL = """
 SELECT o.id, o.label, o.caption, o.map_id, m.frame_id,
        o.center_x, o.center_y, o.center_z, o.qx, o.qy, o.qz, o.qw,
@@ -192,7 +200,7 @@ JOIN map AS m ON m.id = o.map_id
 LEFT JOIN room AS r ON r.id = o.room_id
 WHERE o.map_id = :map_id
   AND o.geometry_valid = 1
-  AND o.state NOT IN ('discarded', 'merged')
+  AND o.state = 'present'
   AND (:label = '' OR o.label = :label COLLATE NOCASE)
 ORDER BY o.last_seen DESC
 LIMIT :limit
@@ -219,6 +227,8 @@ _SNAPSHOT_QOS = QoSProfile(
 _REJECTED_LOG_PERIOD_S = 5.0
 _MAX_STATUS_MESSAGE = 512
 DEFAULT_MERGE_PERIOD_S = 2.0
+# The OpenArm hands' tool frames, as the agent names them in SetObjectState.
+DEFAULT_GRIPPER_FRAMES = ("openarm_right_hand_tcp", "openarm_left_hand_tcp")
 
 
 class _ClockNotReady(ValueError):
@@ -285,6 +295,7 @@ class DatabaseNode(Node):
         # Merges of stored objects that the next save must write as tombstones.
         self._maintenance = Maintenance()
         self._relations: dict[int, int] = {}  # object id -> the anchor it rests on
+        self._gripper_frames: tuple[str, ...] = ()
         self._markers_publisher = None
         self._cloud_publisher = None
         self.tf_misses = 0
@@ -361,8 +372,8 @@ class DatabaseNode(Node):
         self.create_service(RememberEvent, "~/remember_event", self.remember_event)
         self.create_service(FindEvents, "~/find_events", self.find_events)
         self.create_service(GetStoreStatus, "~/get_store_status", self.get_store_status)
+        self.create_service(SetObjectState, "~/set_object_state", self.set_object_state)
         for service_type, name in (
-            (SetObjectState, "set_object_state"),
             (ReportSighting, "report_sighting"),
             (ArenaReset, "arena_reset"),
             (SubmitDetections, "submit_detections"),
@@ -402,6 +413,9 @@ class DatabaseNode(Node):
         ).value
         thickness = self.declare_parameter("slab_thickness", MergeConfig.slab_thickness, _READ_ONLY).value
         recent = self.declare_parameter("recent_views", MergeConfig.recent_views, _READ_ONLY).value
+        hands = self.declare_parameter("gripper_frames", list(DEFAULT_GRIPPER_FRAMES), _READ_ONLY).value
+        if not hands or not all(hand.strip() for hand in hands):
+            raise MapGateError(f"gripper_frames must name at least one frame, and no blank one, not {list(hands)}.")
         if not period > 0 or confirm < 1:
             raise MapGateError(
                 f"merge_period_s must be above 0 and confirm_views at least 1, not {period} and {confirm}."
@@ -423,6 +437,7 @@ class DatabaseNode(Node):
             anchor_labels=tuple(anchors),
             ignore_labels=tuple(ignored),
         )
+        self._gripper_frames = tuple(hands)
         tracks = persistence.load_tracks(self.conn, self._map_id_parameter(), config)
         self._memory = ObjectMemory(config, tracks)
         self._relations = persistence.load_relations(self.conn, self._map_id_parameter())
@@ -755,6 +770,40 @@ class DatabaseNode(Node):
             now=now,
         )
         response.event = event_message(event, self._map_frame)
+
+    @_status_handler("change the object's state")
+    def set_object_state(self, request, response) -> None:
+        """Change the state in the store, then in the memory, and publish the change at once.
+
+        A retry of the same request changes nothing and publishes nothing. The answer
+        is the object as it is now.
+        """
+        now = self._memory_now()
+        self._check_map(request.map_id)
+        result = persistence.apply_set_object_state(
+            self.conn,
+            self._memory,
+            persistence.StateRequest(
+                request_id=request.request_id,
+                task_id=request.task_id,
+                cause=request.cause,
+                object_id=request.object_id,
+                expected_revision=request.expected_revision,
+                operation=request.operation,
+                gripper_frame=request.gripper_frame,
+                has_pose=request.has_pose,
+            ),
+            map_id=self._map_id_parameter(),
+            now=now,
+            gripper_frames=self._gripper_frames,
+        )
+        if not result.replayed:
+            self._relations.pop(result.object_id, None)
+            self.publication_sequence += 1
+            self._publish_snapshot(now)
+            self._publish_objects(now)
+        found = self._objects.get_object(result.object_id, include_cloud=False, now=now)
+        response.object = object_summary(found.record)
 
     @_status_handler("find the events")
     def find_events(self, request, response) -> None:

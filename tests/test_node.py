@@ -60,9 +60,9 @@ def add_object(
     node.conn.execute(
         """INSERT INTO object (map_id, label, center_x, center_y, center_z,
                                size_x, size_y, size_z, n_detections,
-                               first_seen, last_seen)
+                               first_seen, last_seen, state)
            VALUES (:map_id, :label, :x, 9, 1, 0.1, 0.1, 0.1, :n_detections,
-                   0, :last_seen)""",
+                   0, :last_seen, 'present')""",
         {
             "map_id": map_id,
             "label": label,
@@ -162,6 +162,18 @@ def test_find_objects_returns_matches_newest_first(node):
     assert (mug.size.x, mug.size.y, mug.size.z) == (0.11, 0.08, 0.1)
     assert mug.n_detections == 5
     assert mug.last_seen.sec > response.objects[1].last_seen.sec
+
+
+@pytest.mark.parametrize("state", ["candidate", "held", "missing", "handed_over", "discarded"])
+def test_find_objects_returns_present_objects_only(node, state):
+    demo.seed(node.conn)
+    add_object(node, "teapot", x=5.0)
+    add_object(node, "teapot", x=6.0)
+    node.conn.execute("UPDATE object SET state = ? WHERE label = 'teapot' AND center_x = 6.0", (state,))
+
+    response = find(node, "teapot")
+
+    assert [o.position.x for o in response.objects] == [5.0]
 
 
 def test_find_objects_with_an_empty_label_returns_every_object_up_to_the_limit(node):

@@ -2,12 +2,13 @@
 
 Each message holds the whole memory, so with transient local durability a late
 subscriber gets the current picture at once. The marker array starts with a
-DELETEALL, so objects that merged away disappear.
+DELETEALL, so objects that merged away disappear. Both show present objects only:
+one that is held, missing or handed over is no longer where its box and points are.
 
 Namespaces of the marker array:
 
 ``objects``
-    One translucent box per confirmed object, coloured by label.
+    One translucent box per confirmed present object, coloured by label.
 ``labels``
     One text per object above its box: ``#<id> <label> (<detections>)``.
 ``relations``
@@ -28,7 +29,7 @@ from sensor_msgs.msg import PointCloud2, PointField
 from std_msgs.msg import ColorRGBA, Header
 from visualization_msgs.msg import Marker, MarkerArray
 
-from walkie_database.object_memory.fusion import ANCHOR, Track
+from walkie_database.object_memory.fusion import ANCHOR, PRESENT, Track
 
 _TEXT_HEIGHT = 0.08
 _BOX_ALPHA = {ANCHOR: 0.15, "movable": 0.45}
@@ -43,12 +44,12 @@ def label_color(label: str) -> tuple[float, float, float]:
 def marker_array(
     tracks: Sequence[Track], relations: Mapping[int, int], *, frame_id: str, stamp: Time
 ) -> MarkerArray:
-    """Markers for each stored track. *relations* maps an object id to its anchor's id."""
+    """Markers for each stored present track. *relations* maps an object id to its anchor's id."""
     header = Header(stamp=stamp, frame_id=frame_id)
     markers = [Marker(header=header, action=Marker.DELETEALL)]
     shown = {}
     for track in tracks:
-        if track.object_id is None or track.box is None:
+        if track.object_id is None or track.box is None or track.state != PRESENT:
             continue
         box = track.box
         r, g, b = label_color(track.label)
@@ -113,10 +114,10 @@ def marker_array(
 
 
 def cloud_message(tracks: Sequence[Track], *, frame_id: str, stamp: Time) -> PointCloud2:
-    """Every stored track's points, with a packed rgb by label and the object's id."""
+    """Every stored present track's points, with a packed rgb by label and the object's id."""
     rows = []
     for track in tracks:
-        if track.object_id is None or len(track.points) == 0:
+        if track.object_id is None or len(track.points) == 0 or track.state != PRESENT:
             continue
         r, g, b = (int(round(255 * c)) for c in label_color(track.label))
         rgb = np.array([(r << 16) | (g << 8) | b], dtype="<u4").view("<f4")[0]

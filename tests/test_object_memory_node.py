@@ -1,20 +1,23 @@
 """The node in memory mode merges arrays into objects, stores them and draws them."""
 
+import json
 import time
+import uuid
 
 import numpy as np
 import pytest
-from memory_helpers import MAP, camera_transform, detection, memory_node, memory_store, observation
+from memory_helpers import MAP, call_service, camera_transform, detection, memory_node, memory_store, observation
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from seed_helpers import write_map_folder
 from sensor_msgs.msg import PointCloud2
+from std_msgs.msg import String
 from test_object_memory_fusion import blob, embedding_near, unit
 from visualization_msgs.msg import Marker, MarkerArray
 from walkie_database.maps import MapGateError
 from walkie_database_msgs.msg import ModelVector, ObjectQuery, OperationStatus
-from walkie_database_msgs.srv import GetStoreStatus, SearchObjects
+from walkie_database_msgs.srv import FindObjects, GetObject, GetStoreStatus, SearchObjects, SetObjectState
 
 MODEL = "clip_vit_b16"
 
@@ -170,3 +173,180 @@ def test_a_restarted_node_keeps_merging_into_the_same_object(ros, store, folder,
         assert (track.object_id, track.n_detections) == (object_id, 3)
     finally:
         second.destroy_node()
+
+
+# SetObjectState ---------------------------------------------------------------
+
+HAND = "openarm_right_hand_tcp"
+OTHER_HAND = "openarm_left_hand_tcp"
+OK = OperationStatus.OK
+
+
+def stored_cup(node, vector) -> int:
+    feed(node, vector)
+    [track] = merged(node)
+    return track.object_id
+
+
+def read_object(node, object_id):
+    response = node.get_object(GetObject.Request(object_id=object_id), GetObject.Response())
+    assert response.status.code == OK, response.status.message
+    return response.object
+
+
+def state_request(node, object_id, operation, *, hand=HAND, revision=None, request_id=None, map_id="",
+                  has_pose=False):
+    """A request as the agent sends it: the revision from GetObject, a fresh request id."""
+    if revision is None:
+        revision = read_object(node, object_id).revision
+    return SetObjectState.Request(
+        request_id=request_id or uuid.uuid4().hex, task_id="", cause="walkie-agent", map_id=map_id,
+        object_id=object_id, expected_revision=revision, operation=operation, gripper_frame=hand,
+        has_pose=has_pose,
+    )
+
+
+def change_state(node, object_id, operation, **fields):
+    return node.set_object_state(state_request(node, object_id, operation, **fields), SetObjectState.Response())
+
+
+def search_ids(node, *states):
+    request = SearchObjects.Request(query=ObjectQuery(states=list(states), layer="movable"), text="")
+    response = node.search_objects(request, SearchObjects.Response())
+    assert response.status.code == OK, response.status.message
+    return [match.object.id for match in response.matches]
+
+
+def test_a_grasp_answers_the_held_object_and_search_finds_it_held_at_once(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    revision = read_object(node, cup_id).revision
+
+    response = call_service(node, SetObjectState, "set_object_state",
+                            state_request(node, cup_id, "grasp_succeeded"))
+
+    assert response.status.code == OK, response.status.message
+    held = response.object
+    assert (held.id, held.state, held.revision, held.geometry_valid) == (cup_id, "held", revision + 1, False)
+    assert search_ids(node, "held") == [cup_id]
+    assert search_ids(node, "present") == []
+    found = node.find_objects(FindObjects.Request(label="cup"), FindObjects.Response())
+    assert found.success and found.objects == []
+    [track] = merged(node)
+    assert (track.state, track.gripper_frame) == ("held", HAND)
+
+
+def test_each_operation_moves_the_object_on_and_a_hand_over_takes_it_out_of_the_memory(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    for operation, state in (("grasp_succeeded", "held"), ("grip_lost", "missing"),
+                             ("grasp_succeeded", "held"), ("place_succeeded", "missing"),
+                             ("grasp_succeeded", "held"), ("hand_over_succeeded", "handed_over")):
+        response = change_state(node, cup_id, operation)
+        assert (response.status.code, response.object.state) == (OK, state), (operation, response.status.message)
+    assert read_object(node, cup_id).state == "handed_over"
+    assert search_ids(node) == []
+    assert merged(node) == []
+    # A save after all that keeps the state the service set.
+    node._maintain_objects()
+    assert read_object(node, cup_id).state == "handed_over"
+
+
+def test_another_hand_is_invalid_and_the_object_stays_held(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    change_state(node, cup_id, "grasp_succeeded")
+    for operation in ("grip_lost", "place_succeeded", "hand_over_succeeded"):
+        response = change_state(node, cup_id, operation, hand=OTHER_HAND)
+        assert response.status.code == OperationStatus.INVALID, operation
+    held = read_object(node, cup_id)
+    assert held.state == "held"
+    assert search_ids(node, "held") == [cup_id]
+
+
+@pytest.mark.parametrize("hand", ["", "base_link"])
+def test_a_grasp_needs_one_of_the_gripper_frames(node, cup_vector, hand):
+    cup_id = stored_cup(node, cup_vector)
+    assert change_state(node, cup_id, "grasp_succeeded", hand=hand).status.code == OperationStatus.INVALID
+    assert read_object(node, cup_id).state == "present"
+
+
+@pytest.mark.parametrize(("operation", "has_pose"), [
+    ("begin_grasp", False), ("grasp_failed", False), ("prepare_place", False), ("place_succeeded", True),
+])
+def test_what_it_does_not_do_yet_is_unsupported(node, cup_vector, operation, has_pose):
+    cup_id = stored_cup(node, cup_vector)
+    change_state(node, cup_id, "grasp_succeeded")
+    response = change_state(node, cup_id, operation, has_pose=has_pose)
+    assert response.status.code == OperationStatus.UNSUPPORTED
+    assert read_object(node, cup_id).state == "held"
+
+
+def test_an_unknown_object_another_map_and_a_stale_revision_change_nothing(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    revision = read_object(node, cup_id).revision
+    assert change_state(node, 999_999, "grasp_succeeded", revision=1).status.code == OperationStatus.NOT_FOUND
+    assert change_state(node, cup_id, "grasp_succeeded", map_id="another-map").status.code == (
+        OperationStatus.WRONG_MAP)
+    stale = change_state(node, cup_id, "grasp_succeeded", revision=revision - 1)
+    assert stale.status.code == OperationStatus.CONFLICT
+    assert (read_object(node, cup_id).state, read_object(node, cup_id).revision) == ("present", revision)
+
+
+def test_a_retry_answers_ok_and_a_reused_request_id_is_a_conflict(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    request = state_request(node, cup_id, "grasp_succeeded", request_id="grasp-1")
+    first = node.set_object_state(request, SetObjectState.Response())
+    again = node.set_object_state(request, SetObjectState.Response())
+    assert (again.status.code, again.object.state, again.object.revision) == (
+        OK, "held", first.object.revision)
+    other = change_state(node, cup_id, "grip_lost", request_id="grasp-1")
+    assert other.status.code == OperationStatus.CONFLICT
+    assert read_object(node, cup_id).state == "held"
+
+
+def latest(node, topics):
+    """The latched message on each of *topics*, a map of topic name to type."""
+    helper = Node("object_state_listener")
+    qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+    got = {}
+    for name, message_type in topics.items():
+        helper.create_subscription(message_type, name, lambda m, name=name: got.__setitem__(name, m), qos)
+    executor = SingleThreadedExecutor()
+    executor.add_node(helper)
+    executor.add_node(node)
+    try:
+        deadline = time.monotonic() + 10.0
+        while len(got) < len(topics) and time.monotonic() < deadline:
+            executor.spin_once(timeout_sec=0.05)
+    finally:
+        executor.remove_node(node)
+        executor.shutdown()
+        helper.destroy_node()
+    return got
+
+
+def test_a_state_change_publishes_the_markers_cloud_and_snapshot_at_once(node, cup_vector):
+    cup_id = stored_cup(node, cup_vector)
+    assert change_state(node, cup_id, "grasp_succeeded").status.code == OK
+    got = latest(node, {"/walkie_database/objects/markers": MarkerArray,
+                        "/walkie_database/objects/cloud": PointCloud2,
+                        "/walkie_database/objects/snapshot": String})
+    assert [m for m in got["/walkie_database/objects/markers"].markers if m.id == cup_id] == []
+    assert got["/walkie_database/objects/cloud"].width == 0  # the cup had the only points
+    snapshot = json.loads(got["/walkie_database/objects/snapshot"].data)
+    assert snapshot["sequence"] == 1
+    [cup] = [o for o in snapshot["objects"] if o["id"] == cup_id]
+    assert (cup["state"], cup["geometry_valid"]) == ("held", False)
+
+
+def test_a_blank_gripper_frame_parameter_stops_the_start(ros, store, folder):
+    with pytest.raises(MapGateError, match="gripper_frames"):
+        memory_node(store, folder, gripper_frames=[HAND, " "])
+
+
+def test_the_gripper_frames_parameter_names_the_hands_a_grasp_may_name(ros, store, folder, cup_vector):
+    node = memory_node(store, folder, confirm_views=2, gripper_frames=["tool0"])
+    try:
+        cup_id = stored_cup(node, cup_vector)
+        assert change_state(node, cup_id, "grasp_succeeded").status.code == OperationStatus.INVALID
+        assert change_state(node, cup_id, "grasp_succeeded", hand="tool0").status.code == OK
+    finally:
+        node.destroy_node()

@@ -490,9 +490,10 @@ READS = [
     (RememberEvent, "remember_event", {"request_id": "r1", "task_id": "t1", "cause": "c", "kind": "note",
                                        "text": "A line."}),
     (FindEvents, "find_events", {}),
+    (SetObjectState, "set_object_state", {"request_id": "r1", "cause": "c", "object_id": 1, "expected_revision": 1,
+                                          "operation": "grasp_succeeded", "gripper_frame": "openarm_right_hand_tcp"}),
 ]
 WRITES = [
-    (SetObjectState, "set_object_state", {"request_id": "r1", "object_id": 1, "operation": "begin_grasp"}),
     (ReportSighting, "report_sighting", {"request_id": "r1", "object_id": 1, "seen": True}),
     (ArenaReset, "arena_reset", {"request_id": "r1"}),
     (SubmitDetections, "submit_detections", {}),

@@ -29,7 +29,6 @@ from walkie_database_msgs.srv import (
     DescribeObject,
     LocalizeObjects,
     ReportSighting,
-    SetObjectState,
     SubmitDetections,
 )
 from walkie_vision_msgs.msg import ObjectDetectionArray
@@ -586,7 +585,6 @@ def test_the_subscription_uses_the_observation_profile(node):
 @pytest.mark.parametrize(
     "service_type, name, request_fields, flag",
     [
-        (SetObjectState, "set_object_state", {"object_id": 1, "operation": "begin_grasp"}, None),
         (ReportSighting, "report_sighting", {"object_id": 1, "seen": True}, ("applied", False)),
         (ArenaReset, "arena_reset", {}, ("objects_changed", 0)),
         (SubmitDetections, "submit_detections", {}, ("queued", False)),

@@ -5,8 +5,8 @@ import pytest
 from builtin_interfaces.msg import Time
 from visualization_msgs.msg import Marker
 
-from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Box, Track
-from walkie_database.ros.markers import marker_array
+from walkie_database.object_memory.fusion import ANCHOR, HANDED_OVER, HELD, MISSING, MOVABLE, PRESENT, Box, Track
+from walkie_database.ros.markers import cloud_message, marker_array
 
 
 def stored(object_id, label, layer, box, surface_z=None):
@@ -42,3 +42,16 @@ def test_a_relation_to_an_object_not_shown_draws_nothing():
     cup = stored(2, "cup", MOVABLE, Box((2.1, 0.1, 0.79), (0.08, 0.08, 0.1)))
     markers = marker_array([cup], {2: 1}, frame_id="map", stamp=Time(sec=1)).markers
     assert [m for m in markers if m.ns == "relations"] == []
+
+
+@pytest.mark.parametrize("state", [HELD, MISSING, HANDED_OVER])
+def test_an_object_that_is_not_present_has_no_box_label_relation_or_points(state):
+    table = stored(1, "table", ANCHOR, Box((2.0, 0.0, 0.37), (1.2, 0.8, 0.74)))
+    cup = stored(2, "cup", MOVABLE, Box((2.1, 0.1, 0.79), (0.08, 0.08, 0.1)))
+    cup.set_points(np.array([[2.1, 0.1, 0.79]]))
+    cup.state = state
+    markers = marker_array([table, cup], {2: 1}, frame_id="map", stamp=Time(sec=1)).markers
+    assert {(m.ns, m.id) for m in markers if m.action == Marker.ADD} == {("objects", 1), ("labels", 1)}
+    assert cloud_message([cup], frame_id="map", stamp=Time(sec=1)).width == 0
+    cup.state = PRESENT
+    assert cloud_message([cup], frame_id="map", stamp=Time(sec=1)).width == 1
