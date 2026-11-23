@@ -58,6 +58,17 @@ label that falls in its box confirms it, and changes no geometry. An anchor trac
 that lies mostly inside its box is merged into it at upkeep, whatever its label,
 and the seeded anchor keeps its own.
 
+States (``Track.state``)
+    A track is present, held or missing. SetObjectState makes a stored track held
+    when the robot grasps it, and takes it out of the hand again
+    (:meth:`ObjectMemory.apply_state`). A held track keeps its cloud, but no
+    detection joins it and it merges with nothing, so the object in the hand never
+    starts a second track. Once it leaves the hand it is missing, without its cloud
+    and box, and the object's next detections start a new track where it is now;
+    handed over, it leaves the memory. A held track with no news for
+    ``held_timeout_s`` turns missing. On an equal match a present track takes the
+    detection before a missing one, and in a merge a present track keeps its id.
+
 See docs/architecture/object-memory.md, ADR-0025 (matching without embeddings),
 ADR-0026 (top surfaces and ``on`` relations) and ADR-0032 (a movable object's box
 from its newest spot).
@@ -80,6 +91,35 @@ DEFAULT_ANCHOR_LABELS = ("chair", "table", "shelf", "cabinet", "sofa")
 # Parts of the building, not objects. A detector that is asked for them names walls
 # as walls instead of as the nearest furniture, and the memory drops them.
 DEFAULT_IGNORED_LABELS = ("wall", "floor", "ceiling", "door", "window")
+# The states a track can be in, as object.state names them. The store has more, but
+# the memory holds only these three and drops a track that was handed over.
+PRESENT, HELD, MISSING, HANDED_OVER = "present", "held", "missing", "handed_over"
+# p_exist of an object that is where the store has it, and of one that is not.
+PRESENT_P_EXIST = 0.9
+MISSING_P_EXIST = 0.1
+
+
+def p_exist_for(state: str, p_exist: float) -> float:
+    """The p_exist an object with *p_exist* gets in a new state.
+
+    Held, it surely exists. Missing, the store no longer knows where it is. Handed
+    over, it keeps its own.
+    """
+    if state in (PRESENT, HELD):
+        return max(p_exist, PRESENT_P_EXIST)
+    if state == MISSING:
+        return MISSING_P_EXIST
+    return p_exist
+
+
+@dataclass(frozen=True)
+class StateChange:
+    """A state change the memory made itself, for the next save to record as an object_event."""
+
+    old_state: str
+    new_state: str
+    stamp: float
+    cause: str
 
 
 @dataclass(frozen=True)
@@ -185,16 +225,39 @@ class MergeConfig:
     # place and stays one track. Finite and at least 0; 0 forgets the place at the
     # upkeep that sees the move.
     settle_s: float = 5.0
+    # A present movable track turns missing once this many arrays in a row had a clear
+    # view of its box and none of their detections joined it, over at least
+    # missing_min_s seconds. A missing track that kept its cloud turns present again
+    # once revive_views arrays showed it.
+    missing_views: int = 5
+    missing_min_s: float = 2.0
+    revive_views: int = 2
+    # Metres from the camera. Only a box centre in this range counts as in clear view:
+    # beyond it the detector and the depth miss small objects.
+    min_clear_range_m: float = 0.40
+    max_clear_range_m: float = 2.20
+    # Pixels. A box centre that projects this close to the image border is not in clear view.
+    frustum_margin_px: int = 40
+    # Pixels. A box centre this close to the projection of a gripper in front of it is
+    # hidden by the robot's own arm.
+    hand_occlusion_px: int = 80
+    # Metres. A held track takes a movable detection whose centre lies this close to
+    # its gripper, and the detection changes no geometry: the object moves with the hand.
+    hand_absorb_radius_m: float = 0.22
+    # Seconds. A held track that has had no state change and no detection near its
+    # gripper for this long turns missing (cause held_timeout). 0 never times out.
+    held_timeout_s: float = 600.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS
     ignore_labels: tuple[str, ...] = DEFAULT_IGNORED_LABELS
 
     def __post_init__(self) -> None:
-        # Neither is a node parameter, but the replay and tests set them. Out of range,
-        # they would change the move rule without a word: a negative or NaN move_gap_s
-        # sees no move, and a NaN settle_s never forgets the place left.
-        for name in ("move_gap_s", "settle_s"):
+        # None is a node parameter, but the replay and tests set them. Out of range,
+        # they would change a rule without a word: a negative or NaN move_gap_s sees no
+        # move, a NaN settle_s never forgets the place left, and a NaN held_timeout_s
+        # never times out.
+        for name in ("move_gap_s", "settle_s", "missing_min_s", "held_timeout_s"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0):
                 raise ValueError(f"{name} must be finite and at least 0, not {value}.")
@@ -344,6 +407,20 @@ class Track:
     # it left, or has seen it at another place without a move. None while no move
     # waits. In memory only, as recent is: a restart drops a waiting move.
     arrival: Arrival | None = None
+    # PRESENT, HELD or MISSING, and the store's p_exist for it. A held track has the
+    # gripper frame that holds it and the time it was taken.
+    state: str = PRESENT
+    p_exist: float = PRESENT_P_EXIST
+    gripper_frame: str | None = None
+    held_since: float | None = None
+    # Clear views in a row that showed nothing of a present track, since the first of
+    # them, and the arrays that showed a missing track again. In memory only, as
+    # recent is.
+    miss_views: int = 0
+    first_miss_stamp: float | None = None
+    revive_stamps: set[float] = field(default_factory=set)
+    # State changes the memory made itself, which the next save records.
+    state_changes: list[StateChange] = field(default_factory=list)
     _tree: cKDTree | None = None
     _bounds: tuple[np.ndarray, np.ndarray] | None = None
 
@@ -358,6 +435,11 @@ class Track:
             return None
         norm = float(np.linalg.norm(self.embedding_sum))
         return None if norm == 0.0 else self.embedding_sum / norm
+
+    @property
+    def matchable(self) -> bool:
+        """Whether detections and other tracks may join it: present or missing, with geometry to match."""
+        return self.state in (PRESENT, MISSING) and (self.box is not None if self.fixed else len(self.points) > 0)
 
     def confirmed(self, config: MergeConfig) -> bool:
         if self.fixed or self.object_id is not None:
@@ -399,6 +481,7 @@ class Track:
         self.dirty = False
         self.sightings.clear()
         self.unsaved_views.clear()
+        self.state_changes.clear()
         self.views_counted = True
 
 
@@ -575,18 +658,20 @@ class ObjectMemory:
     def _best_match(self, detection: MapDetection, points: np.ndarray) -> Track | None:
         layer = self.config.layer_of(detection.label)
         bounds = (points.min(axis=0), points.max(axis=0))
-        best, best_rank = None, (self.config.match_threshold, False, False)
+        best, best_rank = None, (self.config.match_threshold, False, False, False)
         for track in self.tracks:
-            if track.layer != layer or not _boxes_touch(track.bounds(), bounds, self.config.match_distance):
+            if not track.matchable or track.layer != layer:
+                continue
+            if not _boxes_touch(track.bounds(), bounds, self.config.match_distance):
                 continue
             spatial = self._spatial(track, points, bounds, same_label=_is_called(track, detection.label))
             if spatial < self.config.min_spatial:
                 continue
             score = spatial + self._visual(track, detection.label, detection.model, detection.embedding)
-            # On an equal score a seeded track, then a stored one, takes the detection: a
-            # stool's seat fits its seeded box and, as well, a track that a mask of the
-            # wall beside it had joined to the seat.
-            rank = (score, track.fixed, track.object_id is not None)
+            # On an equal score a seeded track, then a present one, then a stored one,
+            # takes the detection: a stool's seat fits its seeded box and, as well, a
+            # track that a mask of the wall beside it had joined to the seat.
+            rank = (score, track.fixed, track.state == PRESENT, track.object_id is not None)
             if rank >= best_rank:
                 best, best_rank = track, rank
         return best
@@ -698,9 +783,11 @@ class ObjectMemory:
         """Denoise and box changed tracks, drop ghosts, and merge duplicates.
 
         Every track leaves with its geometry measured from its current points, also a
-        track that absorbed a duplicate in this round.
+        track that absorbed a duplicate in this round. A held track that timed out
+        turns missing first (``held_timeout_s``).
         """
         result = Maintenance()
+        self._time_out_held(now)
         for track in self.tracks:
             self._clean(track)
         before = len(self.tracks)
@@ -711,6 +798,23 @@ class ObjectMemory:
         result.dropped = before - len(self.tracks)
         self._merge_duplicates(result)
         return result
+
+    def _time_out_held(self, now: float) -> None:
+        """Turn missing each held track with no state change and no detection near its gripper for held_timeout_s.
+
+        Without a time it was taken, as after a restart that found no event, the
+        track counts from its last detection.
+        """
+        if self.config.held_timeout_s <= 0:
+            return
+        for track in self.tracks:
+            if track.state != HELD:
+                continue
+            active = track.last_seen if track.held_since is None else max(track.held_since, track.last_seen)
+            if now - active > self.config.held_timeout_s:
+                self._set_state(track, MISSING, now)
+                track.state_changes.append(StateChange(HELD, MISSING, now, "held_timeout"))
+                track.dirty = True
 
     def _body(self, points: np.ndarray) -> np.ndarray:
         """The points of one detection that its thickness is measured on.
@@ -769,7 +873,7 @@ class ObjectMemory:
         matches detections. New geometry marks the track dirty, so the next save
         writes it.
         """
-        if track.needs_cleanup and not track.fixed:
+        if track.needs_cleanup and not track.fixed and len(track.points):
             points, spot = track.points, None
             if self._follows_spot(track) and track.recent:
                 views, moved, viewpoint = self._spot(track.recent)
@@ -880,6 +984,10 @@ class ObjectMemory:
                     break
 
     def _are_duplicates(self, a: Track, b: Track) -> bool:
+        # A held object is in the hand, wherever its cloud says, and one without
+        # geometry has nothing to compare.
+        if not (a.matchable and b.matchable):
+            return False
         if a.layer != b.layer or (a.fixed and b.fixed):
             return False
         if not _boxes_touch(a.bounds(), b.bounds(), self.config.match_distance):
@@ -922,9 +1030,9 @@ class ObjectMemory:
 
     @staticmethod
     def _winner(a: Track, b: Track) -> tuple[Track, Track]:
-        """The track that keeps its id: a seeded anchor, then a stored one, then the most seen."""
+        """The track that keeps its id: a seeded anchor, then a present one, then a stored one, then the most seen."""
         def rank(t: Track):
-            return (t.fixed, t.object_id is not None, t.n_detections, -(t.object_id or 0), -t.key)
+            return (t.fixed, t.state == PRESENT, t.object_id is not None, t.n_detections, -(t.object_id or 0), -t.key)
 
         return (a, b) if rank(a) >= rank(b) else (b, a)
 
@@ -967,6 +1075,45 @@ class ObjectMemory:
             winner.arrival = max(arrivals, key=lambda arrival: arrival.stamp, default=None)
         winner.dirty = True
         winner.needs_cleanup = True
+
+    # States ------------------------------------------------------------------
+
+    def apply_state(
+        self, object_id: int, state: str, now: float, *, gripper_frame: str | None = None
+    ) -> Track | None:
+        """Give a stored track a state that the store already holds, as SetObjectState wrote it.
+
+        HELD keeps the track's cloud and box, but takes it out of matching and
+        merging. MISSING drops its cloud and box, so that the object's next detections
+        start a new track wherever it is now. HANDED_OVER drops the track. No state
+        change is queued, since the caller recorded it, and the track stays clean.
+        Returns the track, or None when the memory does not hold the object.
+        """
+        if state not in (HELD, MISSING, HANDED_OVER):
+            raise ValueError(f"apply_state takes held, missing or handed_over, not {state}.")
+        track = next((t for t in self.tracks if t.object_id == object_id), None)
+        if track is None:
+            return None
+        if state == HANDED_OVER:
+            self.tracks.remove(track)
+        self._set_state(track, state, now, gripper_frame=gripper_frame)
+        return track
+
+    def _set_state(self, track: Track, state: str, now: float, *, gripper_frame: str | None = None) -> None:
+        """Move a track to HELD, or out of the hand to MISSING or HANDED_OVER, with its p_exist."""
+        track.state = state
+        track.p_exist = p_exist_for(state, track.p_exist)
+        track.gripper_frame = gripper_frame if state == HELD else None
+        track.held_since = now if state == HELD else None
+        track.miss_views, track.first_miss_stamp = 0, None
+        track.revive_stamps.clear()
+        track.recent, track.arrival = [], None
+        if state != HELD:
+            # The cloud shows where the object stood before the hand took it.
+            track.set_points(np.zeros((0, 3)))
+            track.box = None
+            track.surface_z = None
+            track.needs_cleanup = False
 
     # Reading -----------------------------------------------------------------
 

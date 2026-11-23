@@ -7,11 +7,16 @@ import pytest
 
 from walkie_database.object_memory.fusion import (
     ANCHOR,
+    HANDED_OVER,
+    HELD,
+    MISSING,
     MOVABLE,
+    PRESENT,
     Box,
     MapDetection,
     MergeConfig,
     ObjectMemory,
+    StateChange,
     Track,
     View,
     largest_cluster,
@@ -403,8 +408,8 @@ def test_a_moved_object_forgets_the_place_it_left():
 
 
 @pytest.mark.parametrize("value", [-1.0, math.nan, math.inf])
-@pytest.mark.parametrize("name", ["move_gap_s", "settle_s"])
-def test_a_negative_or_non_finite_move_gap_or_settle_time_is_refused(name, value):
+@pytest.mark.parametrize("name", ["move_gap_s", "settle_s", "missing_min_s", "held_timeout_s"])
+def test_a_negative_or_non_finite_time_rule_is_refused(name, value):
     with pytest.raises(ValueError, match=f"{name} must be finite and at least 0"):
         MergeConfig(**{name: value})
 
@@ -2080,3 +2085,135 @@ def test_a_large_movable_object_keeps_its_far_side_while_its_masks_jitter_in_fro
         stamp += 1
     memory.maintain(now=stamp)
     assert len(memory.tracks) == 1
+
+
+# States ------------------------------------------------------------------------
+
+HAND = "openarm_right_hand_tcp"
+
+
+def bottle_track(object_id, *, n_detections=5, state=PRESENT, p_exist=0.9) -> Track:
+    """Stored bottle *object_id* at HERE, as load_tracks gives it back."""
+    points = voxel_downsample(bottle(HERE, seed=object_id), 0.025)
+    return Track(key=object_id, layer=MOVABLE, points=points, labels={"bottle": n_detections}, first_seen=1.0,
+                 last_seen=2.0, n_detections=n_detections, n_views=n_detections, object_id=object_id,
+                 box=upright_box(points, percentile=2.0, minimum=0.025), state=state, p_exist=p_exist,
+                 dirty=False, needs_cleanup=False)
+
+
+def test_a_grasp_keeps_the_cloud_and_records_the_hand():
+    cup = bottle_track(3, p_exist=0.5)
+    points = cup.points.copy()
+    memory = ObjectMemory(tracks=[cup])
+    assert memory.apply_state(3, HELD, 10.0, gripper_frame=HAND) is cup
+    assert (cup.state, cup.gripper_frame, cup.held_since, cup.p_exist) == (HELD, HAND, 10.0, 0.9)
+    assert np.array_equal(cup.points, points) and cup.box is not None
+    # The caller recorded the change in the store, so no save is owed.
+    assert not cup.dirty and cup.state_changes == []
+
+
+def test_a_held_track_takes_no_detection_of_the_place_it_was_taken_from():
+    cup = bottle_track(3)
+    memory = ObjectMemory(tracks=[cup])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    watch(memory, [HERE] * 2, start=11.0)
+    held, fresh = memory.tracks
+    assert held is cup and held.n_detections == 5
+    assert (fresh.state, fresh.n_detections) == (PRESENT, 2)
+
+
+def test_a_held_track_merges_with_no_track_that_overlaps_its_cloud():
+    held, other = bottle_track(3), bottle_track(4)
+    memory = ObjectMemory(tracks=[held, other])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    result = memory.maintain(now=11.0)
+    assert result.merged == []
+    assert [t.object_id for t in memory.tracks] == [3, 4]
+
+
+def test_out_of_the_hand_a_track_is_missing_without_geometry_and_the_object_starts_a_new_track():
+    cup = bottle_track(3)
+    memory = ObjectMemory(tracks=[cup])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    assert memory.apply_state(3, MISSING, 20.0) is cup
+    assert (cup.state, cup.gripper_frame, cup.held_since, cup.p_exist) == (MISSING, None, None, 0.1)
+    assert len(cup.points) == 0 and cup.box is None
+    stamp = watch(memory, [HERE] * 3, start=21.0)
+    memory.maintain(now=stamp)
+    missing, fresh = memory.tracks
+    assert missing is cup and missing.state == MISSING and len(missing.points) == 0
+    assert (fresh.object_id, fresh.state, fresh.n_detections) == (None, PRESENT, 3)
+    assert fresh.box is not None
+
+
+def test_a_handed_over_track_leaves_the_memory():
+    cup, other = bottle_track(3), bottle_track(4)
+    memory = ObjectMemory(tracks=[cup, other])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    assert memory.apply_state(3, HANDED_OVER, 20.0) is cup
+    assert [t.object_id for t in memory.tracks] == [4]
+    assert (cup.state, cup.gripper_frame) == (HANDED_OVER, None)
+
+
+def test_a_state_for_an_object_the_memory_does_not_hold_changes_nothing():
+    cup = bottle_track(3)
+    memory = ObjectMemory(tracks=[cup])
+    assert memory.apply_state(99, HELD, 10.0, gripper_frame=HAND) is None
+    assert cup.state == PRESENT and [t.object_id for t in memory.tracks] == [3]
+
+
+def test_apply_state_takes_only_the_states_of_the_hand():
+    with pytest.raises(ValueError, match="held, missing or handed_over"):
+        ObjectMemory(tracks=[bottle_track(3)]).apply_state(3, PRESENT, 10.0)
+
+
+def test_on_an_equal_match_a_present_track_takes_the_detection_before_a_missing_one():
+    present, missing = bottle_track(3), bottle_track(4, state=MISSING, p_exist=0.1)
+    missing.set_points(present.points.copy())
+    missing.box = present.box
+    # The missing track comes last, so it would win a tie that ignored the state.
+    memory = ObjectMemory(tracks=[present, missing])
+    memory.add([seen(bottle(HERE, seed=50), label="bottle", stamp=11.0, camera=CAMERA)])
+    assert (present.n_detections, missing.n_detections) == (6, 5)
+
+
+def test_a_present_track_keeps_its_id_when_it_merges_with_a_missing_one_seen_more():
+    present = bottle_track(3, n_detections=2)
+    missing = bottle_track(4, n_detections=9, state=MISSING, p_exist=0.1)
+    memory = ObjectMemory(tracks=[present, missing])
+    result = memory.maintain(now=5.0)
+    assert result.merged == [(4, 3)]
+    [winner] = memory.tracks
+    assert winner is present and winner.state == PRESENT
+
+
+def test_a_held_track_with_no_news_for_held_timeout_s_turns_missing():
+    cup = bottle_track(3)
+    memory = ObjectMemory(MergeConfig(held_timeout_s=60.0), tracks=[cup])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    memory.maintain(now=69.0)
+    assert cup.state == HELD and not cup.dirty
+    memory.maintain(now=71.0)
+    assert (cup.state, cup.gripper_frame, cup.p_exist, cup.box) == (MISSING, None, 0.1, None)
+    assert len(cup.points) == 0
+    assert cup.state_changes == [StateChange(HELD, MISSING, 71.0, "held_timeout")]
+    assert cup.dirty
+
+
+def test_a_held_track_with_no_time_it_was_taken_counts_from_its_last_detection():
+    """As after a restart that found no event of the grasp."""
+    cup = bottle_track(3, state=HELD)
+    cup.gripper_frame = HAND
+    memory = ObjectMemory(MergeConfig(held_timeout_s=60.0), tracks=[cup])
+    memory.maintain(now=61.0)
+    assert cup.state == HELD
+    memory.maintain(now=63.0)
+    assert cup.state == MISSING
+
+
+def test_a_held_timeout_of_0_never_times_out():
+    cup = bottle_track(3)
+    memory = ObjectMemory(MergeConfig(held_timeout_s=0.0), tracks=[cup])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    memory.maintain(now=1e6)
+    assert cup.state == HELD and cup.state_changes == []
