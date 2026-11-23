@@ -9,6 +9,10 @@ keep their changes for the next round.
 
 :func:`load_tracks` reads the live objects of a map, so a restarted node goes on
 merging into the same objects.
+
+:func:`apply_set_object_state` is SetObjectState: a skill reports that the robot
+grasped an object, lost it, placed it or handed it over. The store changes first,
+and the memory's track follows once that has committed.
 """
 
 from __future__ import annotations
@@ -21,8 +25,23 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.geometry import yaw_of
-from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Box, Maintenance, MergeConfig, ObjectMemory, Track
+from walkie_database.object_memory.fusion import (
+    ANCHOR,
+    HANDED_OVER,
+    HELD,
+    MISSING,
+    MOVABLE,
+    PRESENT,
+    PRESENT_P_EXIST,
+    Box,
+    Maintenance,
+    MergeConfig,
+    ObjectMemory,
+    Track,
+    p_exist_for,
+)
 from walkie_database.objects import (
     OBJECT,
     NewObject,
@@ -33,17 +52,27 @@ from walkie_database.objects import (
     tombstone_object,
     write_object_vector,
 )
-from walkie_database.scene import add_surface, room_at, set_relation, usable_surfaces
+from walkie_database.scene import add_object_event, add_surface, current_object, room_at, set_relation, usable_surfaces
 from walkie_database.store.connection import require_transaction, transaction
+from walkie_database.store.ledger import find_write, record_write
 from walkie_database.vector_tables import vector_tables
 
-CONFIRMED_STATE = "present"
-CONFIRMED_P_EXIST = 0.9
+CONFIRMED_STATE = PRESENT
+CONFIRMED_P_EXIST = PRESENT_P_EXIST
 RELATION_WEIGHT = 0.9
 # An object rests on a surface when its bottom is this close to the surface's height.
 ON_BELOW_M = 0.06
 ON_ABOVE_M = 0.10
 _LIVE = "state NOT IN ('discarded', 'merged')"
+SET_OBJECT_STATE = "set_object_state"
+# What SetObjectState does: for each operation, the states it starts from and the
+# state it leaves. Every other operation answers UNSUPPORTED.
+STATE_OPERATIONS = {
+    "grasp_succeeded": ((PRESENT, MISSING), HELD),
+    "grip_lost": ((HELD,), MISSING),
+    "place_succeeded": ((HELD,), MISSING),
+    "hand_over_succeeded": ((HELD,), HANDED_OVER),
+}
 
 
 @dataclass
@@ -122,41 +151,52 @@ def _object_box(box: Box | None, stamp: float) -> ObjectBox | None:
 
 
 def _write_track(conn: sqlite3.Connection, track: Track, object_id: int, map_id: str, config: MergeConfig) -> int:
-    """Write a track the memory measured. Returns its views, counted against the store."""
+    """Write a track the memory measured, with its state. Returns its views, counted against the store.
+
+    The track's state, p_exist and gripper frame replace the row's, and the state
+    changes the memory made become object_event rows. The box is valid only while
+    the object is not in the hand. A track with no box, which left the hand, keeps
+    the row's last place. last_verified moves only while the object is present.
+    """
     n_views = _count_views(conn, track, object_id)
     box = track.box
-    room_id = room_at(conn, map_id, box.center[0], box.center[1]) if box else None
-    center = box.center if box else (0.0, 0.0, 0.0)
-    size = box.size if box else (0.0, 0.0, 0.0)
-    rotation = box.rotation if box else (0.0, 0.0, 0.0, 1.0)
+    valid = box is not None and track.state not in (HELD, HANDED_OVER)
+    if box is not None:
+        conn.execute(
+            """UPDATE object SET room_id = ?, center_x = ?, center_y = ?, center_z = ?,
+                                 size_x = ?, size_y = ?, size_z = ?, qx = ?, qy = ?, qz = ?, qw = ?
+               WHERE id = ?""",
+            (room_at(conn, map_id, box.center[0], box.center[1]), *box.center, *box.size, *box.rotation,
+             object_id),
+        )
     conn.execute(
-        """UPDATE object SET label = ?, room_id = ?, center_x = ?, center_y = ?, center_z = ?,
-                             size_x = ?, size_y = ?, size_z = ?, qx = ?, qy = ?, qz = ?, qw = ?,
-                             n_detections = ?, first_seen = ?, last_seen = ?, last_verified = ?,
-                             state = CASE WHEN state = 'candidate' THEN ? ELSE state END,
-                             p_exist = max(p_exist, ?), geometry_valid = ?, geometry_stamp = ?,
+        """UPDATE object SET label = ?, n_detections = ?, first_seen = ?, last_seen = ?,
+                             last_verified = CASE WHEN ? THEN ? ELSE last_verified END,
+                             state = ?, p_exist = ?, gripper_frame = ?, geometry_valid = ?, geometry_stamp = ?,
                              depth_seen = 1, best_view_quality = ?, viewpoints = ?,
                              revision = revision + 1
            WHERE id = ?""",
-        (track.label, room_id, *center, *size, *rotation, track.n_detections,
-         track.first_seen, track.last_seen, track.last_seen, CONFIRMED_STATE, CONFIRMED_P_EXIST,
-         1 if box else 0, track.last_seen if box else None, track.best_view_quality,
-         n_views, object_id),
+        (track.label, track.n_detections, track.first_seen, track.last_seen,
+         track.state == PRESENT, track.last_seen, track.state, track.p_exist, track.gripper_frame,
+         int(valid), track.last_seen if valid else None, track.best_view_quality, n_views, object_id),
     )
-    if box:
+    for change in track.state_changes:
+        add_object_event(conn, object_id, change.old_state, change.new_state, change.stamp, cause=change.cause)
+    if valid:
         conn.execute("DELETE FROM object_box WHERE id = ?", (object_id,))
         conn.execute(
             "INSERT INTO object_box (id, min_x, max_x, min_y, max_y, min_z, max_z) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (object_id, *_aabb(_object_box(box, track.last_seen))),
         )
-    points = np.ascontiguousarray(track.points, dtype="<f4")
-    conn.execute(
-        """INSERT INTO object_cloud (object_id, voxel_size, n_points, points, colors)
-           VALUES (?, ?, ?, ?, NULL)
-           ON CONFLICT (object_id) DO UPDATE SET voxel_size = excluded.voxel_size,
-               n_points = excluded.n_points, points = excluded.points, colors = NULL""",
-        (object_id, config.voxel_size, len(points), points.tobytes()),
-    )
+    if len(track.points):  # one that left the hand keeps its last cloud, as it keeps its place
+        points = np.ascontiguousarray(track.points, dtype="<f4")
+        conn.execute(
+            """INSERT INTO object_cloud (object_id, voxel_size, n_points, points, colors)
+               VALUES (?, ?, ?, ?, NULL)
+               ON CONFLICT (object_id) DO UPDATE SET voxel_size = excluded.voxel_size,
+                   n_points = excluded.n_points, points = excluded.points, colors = NULL""",
+            (object_id, config.voxel_size, len(points), points.tobytes()),
+        )
     embedding = track.embedding
     if embedding is not None:
         write_object_vector(conn, object_id, track.model, embedding)
@@ -174,7 +214,7 @@ def _write_track(conn: sqlite3.Connection, track: Track, object_id: int, map_id:
             (object_id, label, count),
         )
     _write_sightings(conn, track, object_id)
-    if track.layer == ANCHOR and box:
+    if track.layer == ANCHOR and valid:
         _write_top_surface(conn, object_id, box, box.top if track.surface_z is None else track.surface_z)
     return n_views
 
@@ -274,7 +314,8 @@ def _write_relations(
     """Store each movable object's ``on`` relation to the surface it rests on, if any.
 
     The surfaces are every usable one in the map, seeded or made by the memory. An
-    object keeps at most one ``on`` row: the surface nearest below its bottom.
+    object keeps at most one ``on`` row: the surface nearest below its bottom. A held
+    or missing object rests on nothing, whatever its box says.
     """
     surfaces = []
     for anchor in conn.execute(
@@ -288,7 +329,12 @@ def _write_relations(
     found: dict[int, tuple[int, int]] = {}
     for track in memory.confirmed():
         object_id = track.object_id if track.object_id is not None else new_ids.get(track.key)
-        if object_id is None or track.layer != MOVABLE or track.box is None:
+        if object_id is None or track.layer != MOVABLE:
+            continue
+        if track.state != PRESENT:
+            conn.execute("DELETE FROM object_relation WHERE src_id = ? AND predicate = 'on'", (object_id,))
+            continue
+        if track.box is None:
             continue
         x, y, _ = track.box.center
         bottom = track.box.bottom
@@ -345,15 +391,22 @@ def load_tracks(conn: sqlite3.Connection, map_id: str, config: MergeConfig) -> l
     An anchor the memory made gets back the height of its top surface, and every
     track the weighted sum of its embeddings, so a restart merges as an
     uninterrupted run would.
+
+    Each track gets back its state, p_exist and gripper frame. A held object comes
+    back although its box is not valid, with the time of its grasp, so that it still
+    takes no detection and still times out. A handed-over object, or a missing one
+    with no box, does not come back. A candidate or grasping row, which the memory
+    never writes, comes back present.
     """
     tracks = []
     rows = conn.execute(
         f"""SELECT o.*, c.points AS cloud FROM object AS o
             LEFT JOIN object_cloud AS c ON c.object_id = o.id
-            WHERE o.map_id = ? AND o.{_LIVE} AND o.geometry_valid = 1
+            WHERE o.map_id = ? AND o.{_LIVE} AND o.state != ?
+              AND (o.geometry_valid = 1 OR o.state = ?)
               AND (o.source = 'perception' OR o.layer = 'anchor')
             ORDER BY o.id""",
-        (map_id,),
+        (map_id, HANDED_OVER, HELD),
     ).fetchall()
     for key, row in enumerate(rows, start=1):
         labels = {
@@ -378,6 +431,12 @@ def load_tracks(conn: sqlite3.Connection, map_id: str, config: MergeConfig) -> l
                 (row["id"], surface_key(row["id"])),
             ).fetchone()
             surface_z = None if surface is None else surface["z"]
+        state = row["state"] if row["state"] in (PRESENT, HELD, MISSING) else PRESENT
+        held_since = None
+        if state == HELD:
+            held_since = conn.execute(
+                "SELECT max(ts) FROM object_event WHERE object_id = ? AND new_state = ?", (row["id"], HELD)
+            ).fetchone()[0]
         tracks.append(
             Track(
                 key=key,
@@ -397,6 +456,10 @@ def load_tracks(conn: sqlite3.Connection, map_id: str, config: MergeConfig) -> l
                 surface_z=surface_z,
                 dirty=False,
                 needs_cleanup=False,
+                state=state,
+                p_exist=p_exist_for(state, row["p_exist"]),
+                gripper_frame=row["gripper_frame"] if state == HELD else None,
+                held_since=held_since,
             )
         )
     return tracks
@@ -413,3 +476,105 @@ def _stored_vector(conn: sqlite3.Connection, object_id: int) -> tuple[str, np.nd
             if norm > 0 and math.isfinite(norm):
                 return model, vector / norm
     return "", None
+
+
+@dataclass(frozen=True)
+class StateRequest:
+    """A SetObjectState request, as the node reads it."""
+
+    request_id: str
+    task_id: str
+    cause: str
+    object_id: int
+    expected_revision: int
+    operation: str
+    gripper_frame: str
+    has_pose: bool = False
+
+
+@dataclass(frozen=True)
+class StateResult:
+    """What a SetObjectState request did, or did the first time it came."""
+
+    object_id: int  # the current row the request's id stands for
+    state: str
+    revision: int
+    replayed: bool  # True for a retry, which changed nothing
+
+
+def apply_set_object_state(
+    conn: sqlite3.Connection,
+    memory: ObjectMemory | None,
+    request: StateRequest,
+    *,
+    map_id: str,
+    now: float,
+    gripper_frames: Sequence[str],
+) -> StateResult:
+    """Change an object's state after a skill grasped, lost, placed or handed it over.
+
+    The row, its revision, an object_event and the request's ledger row commit in
+    one transaction, and the memory's track follows only after that, so a failure
+    leaves both as they were. The object's box is no longer valid and it loses its
+    ``on`` relation. A retry of the same request answers as the first one did and
+    writes nothing. Refuses an operation it does not do and a pose (UNSUPPORTED), a
+    state the operation does not start from, a hand not in *gripper_frames* for a
+    grasp, or another hand than the one holding the object (INVALID), and a stale
+    expected_revision or a request id used for another request (CONFLICT).
+    """
+    if request.operation not in STATE_OPERATIONS:
+        raise Rejected("UNSUPPORTED", f"SetObjectState does not do '{request.operation}'.")
+    if request.has_pose:
+        raise Rejected("UNSUPPORTED", "SetObjectState does not take a pose yet.")
+    for name, value in (
+        ("request_id", request.request_id), ("cause", request.cause), ("gripper_frame", request.gripper_frame)
+    ):
+        if not value.strip():
+            raise Refused(f"{request.operation} needs a {name}.")
+    starts, state = STATE_OPERATIONS[request.operation]
+    hand = request.gripper_frame
+    if state == HELD and hand not in gripper_frames:
+        raise Refused(f"{hand} is not a gripper frame of this robot: {', '.join(gripper_frames)}.")
+    payload = {
+        "map_id": map_id,
+        "task_id": request.task_id,
+        "cause": request.cause,
+        "object_id": request.object_id,
+        "expected_revision": request.expected_revision,
+        "operation": request.operation,
+        "gripper_frame": hand,
+    }
+    outcome = find_write(conn, request.request_id, SET_OBJECT_STATE, payload)
+    if outcome is not None:
+        return StateResult(outcome["object_id"], outcome["state"], outcome["revision"], replayed=True)
+    with transaction(conn):
+        # Read and check the row under the write lock, so no other writer slips in
+        # between the revision check and the update.
+        row = current_object(conn, map_id, request.object_id)
+        object_id = row["id"]
+        if request.expected_revision != row["revision"]:
+            raise WriteConflict(
+                f"Object {object_id} is at revision {row['revision']}, not {request.expected_revision}."
+            )
+        if row["state"] not in starts:
+            raise Refused(
+                f"Object {object_id} is {row['state']}, and {request.operation} needs it {' or '.join(starts)}."
+            )
+        if state != HELD and hand != row["gripper_frame"]:
+            raise Refused(f"Object {object_id} is held by {row['gripper_frame'] or 'no known gripper'}, not {hand}.")
+        revision = row["revision"] + 1
+        conn.execute(
+            """UPDATE object SET state = ?, p_exist = ?, gripper_frame = ?, geometry_valid = 0,
+                                 revision = revision + 1
+               WHERE id = ?""",
+            (state, p_exist_for(state, row["p_exist"]), hand if state == HELD else None, object_id),
+        )
+        conn.execute("DELETE FROM object_relation WHERE src_id = ? AND predicate = 'on'", (object_id,))
+        add_object_event(conn, object_id, row["state"], state, now, cause=request.cause,
+                         task_id=request.task_id or None)
+        record_write(conn, request.request_id, request.task_id, SET_OBJECT_STATE, payload,
+                     {"object_id": object_id, "state": state, "revision": revision}, now)
+    # Only after the commit: a rollback must leave the track as it was.
+    if memory is not None:
+        memory.apply_state(object_id, state, now, gripper_frame=hand if state == HELD else None)
+    return StateResult(object_id, state, revision, replayed=False)

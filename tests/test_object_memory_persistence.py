@@ -8,8 +8,25 @@ import numpy as np
 import pytest
 from test_object_memory_fusion import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
 
-from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Maintenance, MergeConfig, ObjectMemory
-from walkie_database.object_memory.persistence import load_tracks, save, surface_key
+from walkie_database.errors import Refused, Rejected, WriteConflict
+from walkie_database.object_memory.fusion import (
+    ANCHOR,
+    HELD,
+    MISSING,
+    MOVABLE,
+    PRESENT,
+    Maintenance,
+    MergeConfig,
+    ObjectMemory,
+)
+from walkie_database.object_memory.persistence import (
+    StateRequest,
+    StateResult,
+    apply_set_object_state,
+    load_tracks,
+    save,
+    surface_key,
+)
 from walkie_database.objects import search_object_vectors
 from walkie_database.queries import ObjectRepository
 from walkie_database.scene import relations, set_room_shape
@@ -613,3 +630,231 @@ def test_a_restart_while_a_move_waits_for_settle_s_still_forgets_the_place_left(
     assert restarted.tracks == [moved]
     assert moved.box.center[:2] == pytest.approx((1.8, -1.42), abs=0.015)
     assert moved.points[:, 1].max() < -1.37
+
+
+# States -----------------------------------------------------------------------
+
+HAND = "openarm_right_hand_tcp"
+OTHER_HAND = "openarm_left_hand_tcp"
+HANDS = (HAND, OTHER_HAND)
+
+
+def cup_on_table(store, config=CONFIG):
+    """A memory that stored a table and a cup on it. Returns the memory and the cup's track."""
+    memory = ObjectMemory(config)
+    run(memory, store, [1.0, 2.0], lambda t: [
+        seen(table_points(int(t)), label="table", stamp=t),
+        seen(blob((2.1, 0.1, 0.80), (0.07, 0.07, 0.1), seed=int(t)), label="cup", stamp=t),
+    ])
+    return memory, next(t for t in memory.tracks if t.label == "cup")
+
+
+def object_row(store, object_id):
+    return store.execute("SELECT * FROM object WHERE id = ?", (object_id,)).fetchone()
+
+
+def state_request(store, object_id, operation, *, hand=HAND, request_id="r1", revision=None, has_pose=False):
+    if revision is None:
+        revision = object_row(store, object_id)["revision"]
+    return StateRequest(request_id=request_id, task_id="t1", cause="test", object_id=object_id,
+                        expected_revision=revision, operation=operation, gripper_frame=hand, has_pose=has_pose)
+
+
+def set_state(store, memory, request, *, now=5.0, map_id=MAP):
+    return apply_set_object_state(store, memory, request, map_id=map_id, now=now, gripper_frames=HANDS)
+
+
+def grasp(store, memory, object_id, *, hand=HAND, request_id="grasp", now=5.0):
+    return set_state(store, memory, state_request(store, object_id, "grasp_succeeded", hand=hand,
+                                                  request_id=request_id), now=now)
+
+
+def test_a_grasp_makes_the_object_held_with_its_event_and_request_in_one_go(store):
+    memory, cup = cup_on_table(store)
+    revision = object_row(store, cup.object_id)["revision"]
+    result = grasp(store, memory, cup.object_id)
+    assert result == StateResult(cup.object_id, "held", revision + 1, replayed=False)
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"], row["geometry_valid"], row["revision"]) == (
+        "held", HAND, 0, revision + 1)
+    assert row["p_exist"] >= 0.9
+    assert store.execute("SELECT count(*) FROM object_box WHERE id = ?", (cup.object_id,)).fetchone()[0] == 0
+    assert relations(store, src_id=cup.object_id) == []
+    events = store.execute("SELECT old_state, new_state, ts, cause, task_id FROM object_event WHERE object_id = ?",
+                           (cup.object_id,)).fetchall()
+    assert [tuple(e) for e in events] == [("present", "held", 5.0, "test", "t1")]
+    request = store.execute("SELECT task_id, operation FROM write_request WHERE request_id = 'grasp'").fetchone()
+    assert tuple(request) == ("t1", "set_object_state")
+    assert (cup.state, cup.gripper_frame, cup.held_since) == (HELD, HAND, 5.0)
+
+
+def test_a_retry_answers_as_the_first_time_and_writes_nothing(store):
+    memory, cup = cup_on_table(store)
+    request = state_request(store, cup.object_id, "grasp_succeeded")
+    first = set_state(store, memory, request)
+    changes = store.total_changes
+    again = set_state(store, memory, request, now=9.0)
+    assert again == replace(first, replayed=True)
+    assert store.total_changes == changes
+    assert cup.held_since == 5.0
+
+
+def test_a_request_id_used_for_another_request_is_a_conflict(store):
+    memory, cup = cup_on_table(store)
+    set_state(store, memory, state_request(store, cup.object_id, "grasp_succeeded", request_id="r1"))
+    with pytest.raises(WriteConflict):
+        set_state(store, memory, state_request(store, cup.object_id, "grip_lost", request_id="r1"))
+    assert object_row(store, cup.object_id)["state"] == "held"
+
+
+def test_a_stale_revision_is_a_conflict_and_changes_nothing(store):
+    memory, cup = cup_on_table(store)
+    revision = object_row(store, cup.object_id)["revision"]
+    changes = store.total_changes
+    with pytest.raises(WriteConflict):
+        set_state(store, memory, state_request(store, cup.object_id, "grasp_succeeded", revision=revision - 1))
+    assert store.total_changes == changes
+    assert cup.state == PRESENT
+
+
+@pytest.mark.parametrize("operation", ["grip_lost", "place_succeeded", "hand_over_succeeded"])
+def test_an_operation_on_an_object_that_is_not_held_is_invalid(store, operation):
+    memory, cup = cup_on_table(store)
+    with pytest.raises(Refused) as refused:
+        set_state(store, memory, state_request(store, cup.object_id, operation))
+    assert not isinstance(refused.value, Rejected)  # INVALID
+    assert object_row(store, cup.object_id)["state"] == "present"
+
+
+def test_a_grasp_of_an_object_already_held_is_invalid(store):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    with pytest.raises(Refused) as refused:
+        grasp(store, memory, cup.object_id, hand=OTHER_HAND, request_id="again")
+    assert not isinstance(refused.value, Rejected)
+    assert object_row(store, cup.object_id)["gripper_frame"] == HAND
+
+
+@pytest.mark.parametrize("operation", ["grip_lost", "place_succeeded", "hand_over_succeeded"])
+def test_another_hand_than_the_one_holding_it_is_invalid_and_it_stays_held(store, operation):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    with pytest.raises(Refused) as refused:
+        set_state(store, memory, state_request(store, cup.object_id, operation, hand=OTHER_HAND))
+    assert not isinstance(refused.value, Rejected)
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"]) == ("held", HAND)
+    assert (cup.state, cup.gripper_frame) == (HELD, HAND)
+
+
+@pytest.mark.parametrize("hand", ["", "  ", "base_link"])
+def test_a_grasp_needs_a_gripper_frame_of_this_robot(store, hand):
+    memory, cup = cup_on_table(store)
+    with pytest.raises(Refused) as refused:
+        grasp(store, memory, cup.object_id, hand=hand)
+    assert not isinstance(refused.value, Rejected)
+    assert object_row(store, cup.object_id)["state"] == "present"
+
+
+@pytest.mark.parametrize(("operation", "has_pose"), [
+    ("begin_grasp", False), ("grasp_failed", False), ("prepare_place", False), ("throw", False),
+    ("place_succeeded", True),
+])
+def test_an_operation_it_does_not_do_or_a_pose_is_unsupported(store, operation, has_pose):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    with pytest.raises(Rejected) as rejected:
+        set_state(store, memory, state_request(store, cup.object_id, operation, has_pose=has_pose))
+    assert rejected.value.code == "UNSUPPORTED"
+    assert object_row(store, cup.object_id)["state"] == "held"
+
+
+def test_an_unknown_object_is_not_found_and_another_map_is_the_wrong_map(store):
+    memory, cup = cup_on_table(store)
+    with pytest.raises(Rejected) as rejected:
+        set_state(store, memory, StateRequest("r1", "t1", "test", 999, 1, "grasp_succeeded", HAND))
+    assert rejected.value.code == "NOT_FOUND"
+    with pytest.raises(Rejected) as rejected:
+        set_state(store, memory, state_request(store, cup.object_id, "grasp_succeeded", request_id="r2"),
+                  map_id="m2")
+    assert rejected.value.code == "WRONG_MAP"
+
+
+def test_a_lost_grip_or_a_place_makes_it_missing_without_geometry(store):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    result = set_state(store, memory, state_request(store, cup.object_id, "grip_lost", request_id="lost"), now=6.0)
+    assert result.state == "missing"
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"], row["geometry_valid"], row["p_exist"]) == (
+        "missing", None, 0, pytest.approx(0.1))
+    assert (cup.state, cup.gripper_frame, len(cup.points), cup.box) == (MISSING, None, 0, None)
+    # Grasped again from where it was lost, then put down somewhere unknown.
+    grasp(store, memory, cup.object_id, request_id="again", now=7.0)
+    set_state(store, memory, state_request(store, cup.object_id, "place_succeeded", request_id="put"), now=8.0)
+    assert object_row(store, cup.object_id)["state"] == "missing"
+    events = store.execute("SELECT old_state, new_state FROM object_event WHERE object_id = ? ORDER BY ts",
+                           (cup.object_id,)).fetchall()
+    assert [tuple(e) for e in events] == [
+        ("present", "held"), ("held", "missing"), ("missing", "held"), ("held", "missing")]
+
+
+def test_a_hand_over_takes_it_out_of_the_memory_and_keeps_its_row(store):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    set_state(store, memory, state_request(store, cup.object_id, "hand_over_succeeded", request_id="give"))
+    assert cup.object_id not in {t.object_id for t in memory.tracks}
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"], row["geometry_valid"]) == ("handed_over", None, 0)
+    assert cup.object_id not in {t.object_id for t in load_tracks(store, MAP, CONFIG)}
+
+
+def test_without_a_memory_only_the_store_changes(store):
+    _, cup = cup_on_table(store)
+    grasp(store, None, cup.object_id)
+    assert object_row(store, cup.object_id)["state"] == "held"
+    assert cup.state == PRESENT
+
+
+def test_a_held_object_reloads_held_without_its_box(store):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    [track] = [t for t in load_tracks(store, MAP, CONFIG) if t.object_id == cup.object_id]
+    assert (track.state, track.gripper_frame, track.held_since) == (HELD, HAND, 5.0)
+    assert track.p_exist >= 0.9
+    assert not track.matchable
+
+
+def test_a_save_after_a_grasp_keeps_the_object_held_and_puts_back_no_box(store):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    cup.dirty = True  # a change of its own waits for the next save
+    saved = run(memory, store, [6.0, 7.0], lambda t: [
+        seen(blob((2.1, 0.1, 0.80), (0.07, 0.07, 0.1), seed=int(t)), label="cup", stamp=t)])
+    assert cup.object_id in saved.updated
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"], row["geometry_valid"]) == ("held", HAND, 0)
+    assert store.execute("SELECT count(*) FROM object_box WHERE id = ?", (cup.object_id,)).fetchone()[0] == 0
+    assert relations(store, src_id=cup.object_id) == []
+    # The cup seen where the held one stood is another object.
+    [new_id] = saved.inserted
+    assert object_row(store, new_id)["state"] == "present"
+
+
+def test_a_held_object_that_times_out_is_saved_missing_with_its_event(store):
+    memory, cup = cup_on_table(store, replace(CONFIG, held_timeout_s=10.0))
+    grasp(store, memory, cup.object_id)
+    cloud = store.execute("SELECT n_points FROM object_cloud WHERE object_id = ?", (cup.object_id,)).fetchone()[0]
+    saved = run(memory, store, [16.0], lambda t: [])
+    assert cup.object_id in saved.updated
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["gripper_frame"], row["geometry_valid"], row["last_verified"]) == (
+        "missing", None, 0, 2.0)
+    assert store.execute("SELECT n_points FROM object_cloud WHERE object_id = ?",
+                         (cup.object_id,)).fetchone()[0] == cloud
+    events = store.execute("SELECT old_state, new_state, ts, cause FROM object_event WHERE object_id = ? ORDER BY ts",
+                           (cup.object_id,)).fetchall()
+    assert [tuple(e) for e in events][-1] == ("held", "missing", 16.0, "held_timeout")
+    assert cup.state_changes == []
+    run(memory, store, [17.0], lambda t: [])
+    assert store.execute("SELECT count(*) FROM object_event WHERE object_id = ?", (cup.object_id,)).fetchone()[0] == 2
