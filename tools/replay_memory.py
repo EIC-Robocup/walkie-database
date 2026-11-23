@@ -9,7 +9,9 @@ order and does what the node does in memory mode, without ROS discovery or timin
 - Each array is checked by ``ros.vision_input.check_observation`` against the latest
   /clock sample, then looked up in TF at its exact stamp once 50 ms more of the bag
   has been read (the node's lookup timeout), and merged through
-  ``ros.vision_input.map_detections``.
+  ``ros.vision_input.map_detections``, with ``ros.vision_input.camera_view`` and the
+  default gripper frames' positions at that stamp. An array with no detections is
+  merged too, so an object no longer where it was turns missing as on the node.
 - Every ``--merge-period`` seconds of /clock, the memory runs one round of upkeep
   and saves into a scratch store, as the node's timer does. So the boxes, surfaces
   and ``on`` relations are the node's own.
@@ -51,10 +53,20 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from walkie_database.errors import Rejected  # noqa: E402
-from walkie_database.object_memory.fusion import ANCHOR, MOVABLE, Maintenance, MapDetection, MergeConfig, ObjectMemory  # noqa: E402
+from walkie_database.object_memory.fusion import (  # noqa: E402
+    ANCHOR,
+    MISSING,
+    MOVABLE,
+    CameraView,
+    Maintenance,
+    MapDetection,
+    MergeConfig,
+    ObjectMemory,
+)
 from walkie_database.object_memory.persistence import load_relations, load_tracks, save  # noqa: E402
 from walkie_database.objects import OBJECT  # noqa: E402
-from walkie_database.ros.vision_input import check_observation, map_detections, stamp_seconds  # noqa: E402
+from walkie_database.ros.frames import DEFAULT_GRIPPER_FRAMES  # noqa: E402
+from walkie_database.ros.vision_input import camera_view, check_observation, map_detections, stamp_seconds  # noqa: E402
 from walkie_database.store.connection import connect, transaction  # noqa: E402
 from walkie_database.store.migrate import migrate  # noqa: E402
 from walkie_database.vector_tables import vector_tables  # noqa: E402
@@ -69,6 +81,8 @@ class Step:
 
     now: float
     detections: list[MapDetection] | None = None  # None for a timer tick
+    view: CameraView | None = None  # where the camera looked for the array
+    hands: dict[str, tuple[float, float, float]] | None = None  # gripper positions at the array's stamp
 
 
 @dataclass
@@ -116,16 +130,23 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
     pending: deque = deque()  # (receive time, array) waiting for the lookup delay
 
     def look_up(message) -> None:
+        stamp = rclpy.time.Time.from_msg(message.header.stamp)
         try:
-            found = buffer.lookup_transform(map_frame, message.header.frame_id,
-                                            rclpy.time.Time.from_msg(message.header.stamp))
+            found = buffer.lookup_transform(map_frame, message.header.frame_id, stamp)
         except TransformException:
             intake.tf_misses += 1
             return
+        hands = {}
+        for frame in DEFAULT_GRIPPER_FRAMES:
+            try:
+                t = buffer.lookup_transform(map_frame, frame, stamp).transform.translation
+            except TransformException:
+                continue
+            hands[frame] = (t.x, t.y, t.z)
         detections = map_detections(message, found)
         intake.detections += len(detections)
         intake.with_embedding += sum(d.embedding is not None for d in detections)
-        intake.steps.append(Step(now=now, detections=detections))
+        intake.steps.append(Step(now=now, detections=detections, view=camera_view(message, found), hands=hands))
 
     while reader.has_next():
         name, data, received_ns = reader.read_next()
@@ -156,8 +177,7 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
             except Rejected as e:
                 intake.rejected[e.code] = intake.rejected.get(e.code, 0) + 1
                 continue
-            if message.detections:
-                pending.append((received, message))
+            pending.append((received, message))
     while pending:
         look_up(pending.popleft()[1])
     if now is not None:
@@ -170,6 +190,7 @@ class Run:
     memory: ObjectMemory
     relations: dict[int, int]  # object id to the id of the anchor it is on
     saves: int
+    flipped: int = 0  # tracks that turned missing at least once
 
 
 def _scratch_store(path: Path, seed: str | None) -> tuple[sqlite3.Connection, str]:
@@ -200,13 +221,18 @@ def run(intake: Intake, config: MergeConfig, seed: str | None = None) -> Run:
     """
     maintenance = Maintenance()
     saves = 0
+    flipped: set[int] = set()  # keys of the tracks that turned missing
     with tempfile.TemporaryDirectory() as scratch:
         conn, map_id = _scratch_store(Path(scratch) / "replay.db", seed)
         memory = ObjectMemory(config, load_tracks(conn, map_id, config))
         relations = load_relations(conn, map_id)
         for step in intake.steps:
             if step.detections is not None:
-                memory.add(step.detections)
+                memory.add(step.detections, view=step.view, hand_positions=step.hands)
+                # A save clears the queued changes, so read them after every array.
+                flipped.update(
+                    t.key for t in memory.tracks if any(c.new_state == MISSING for c in t.state_changes)
+                )
                 continue
             maintenance.merged.extend(memory.maintain(step.now).merged)
             saved = save(conn, memory, maintenance, map_id=map_id)
@@ -214,7 +240,7 @@ def run(intake: Intake, config: MergeConfig, seed: str | None = None) -> Run:
                 relations = {src: dst for src, (dst, _) in saved.relations.items()}
                 saves += 1
         conn.close()
-    return Run(memory, relations, saves)
+    return Run(memory, relations, saves, len(flipped))
 
 
 # Scoring ---------------------------------------------------------------------
@@ -375,6 +401,8 @@ def main() -> None:
         "arrays": intake.arrays, "rejected": intake.rejected, "tf_misses": intake.tf_misses,
         "detections": intake.detections, "with_embedding": intake.with_embedding,
         "confirmed": len(result.memory.confirmed()), "relations": len(result.relations),
+        "missing": sum(1 for t in result.memory.confirmed() if t.state == MISSING),
+        "flipped_missing": result.flipped,
         "config": dataclasses.asdict(config),
     }
     if args.truth:

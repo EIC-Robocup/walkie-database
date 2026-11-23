@@ -164,9 +164,10 @@ arrays of `chula-drive-01` takes 60 to 80 s. The summary it prints:
 
 | Key | What it counts |
 | --- | -------------- |
-| `arrays`, `rejected`, `tf_misses` | Arrays read, refused by the checks (by reason), and dropped for a missing transform |
+| `arrays`, `rejected`, `tf_misses` | Arrays read, refused by the checks (by reason), and dropped for a missing transform, empty arrays included |
 | `detections`, `with_embedding` | Detections merged, and how many had a vector |
-| `confirmed`, `relations` | Stored objects and `on` relations at the end |
+| `confirmed`, `relations` | Stored objects, missing ones included, and `on` relations at the end |
+| `missing`, `flipped_missing` | Stored objects missing at the end, and the tracks that turned missing from view at least once |
 | `objects_found` | Known objects that a movable track stands for, out of all known objects |
 | `tracks_per_found_object` | How many tracks each found object split into. 1.0 is best |
 | `movable_unmatched` | Movable tracks that stand for no known object |
@@ -240,5 +241,5 @@ does.
     One drive through the simulated Chula world, with walkie-vision's sim detector,
     ran live and was recorded. All values are tuned on that recording. No real
     camera, no real robot and no other world has fed the memory. No collision
-    boxes reach MoveIt, and confirmed objects never expire
-    ([Known limits](../architecture/object-memory.md#known-limits)).
+    boxes reach MoveIt, and a confirmed object turns missing only after clear views
+    of its place ([Known limits](../architecture/object-memory.md#known-limits)).
