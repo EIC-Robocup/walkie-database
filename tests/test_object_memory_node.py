@@ -48,12 +48,15 @@ def wall_now(node) -> float:
     return node.get_clock().now().nanoseconds / 1e9
 
 
-def cup_array(node, stamp, vector, seed):
-    """An array with one cup, 1 m in front of a camera that sits at (1, 2, 0.5) in the map."""
+def cup_array(node, stamp, vector, seed, center=(0.1, 0.2, 1.0)):
+    """An array with one cup at *center* in the camera's frame, by default 1 m in front of it.
+
+    The camera sits at (1, 2, 0.5) in the map, turned as the map is.
+    """
     built = observation(stamp, [])
     built.detections = [
         detection(built.header, label="cup",
-                  points=blob((0.1, 0.2, 1.0), (0.08, 0.08, 0.1), count=200, seed=seed),
+                  points=blob(center, (0.08, 0.08, 0.1), count=200, seed=seed),
                   embedding_model=MODEL, embedding=embedding_near(vector, seed).astype(np.float32).tolist())
     ]
     return built
@@ -335,6 +338,32 @@ def test_a_state_change_publishes_the_markers_cloud_and_snapshot_at_once(node, c
     assert snapshot["sequence"] == 1
     [cup] = [o for o in snapshot["objects"] if o["id"] == cup_id]
     assert (cup["state"], cup["geometry_valid"]) == ("held", False)
+
+
+def test_a_held_cup_takes_its_detections_near_the_hand_and_without_the_hands_transform_it_does_not(
+    node, cup_vector
+):
+    cup_id = stored_cup(node, cup_vector)
+    [cup] = merged(node)
+    box = cup.box
+    assert change_state(node, cup_id, "grasp_succeeded").status.code == OK
+    # Lifted 0.1 m: (1.1, 2.2, 1.6) in the map, with the hand 0.05 m above it.
+    stamp = wall_now(node)
+    node._frames.buffer.set_transform(camera_transform(stamp), "test")
+    node._frames.buffer.set_transform(camera_transform(stamp, (1.1, 2.2, 1.65), child=HAND), "test")
+    node._on_objects(cup_array(node, stamp, cup_vector, seed=5, center=(0.1, 0.2, 1.1)))
+    node._maintain_objects()
+
+    assert len(merged(node)) == 1 and merged(node)[0] is cup
+    assert (cup.state, cup.n_detections, cup.box) == ("held", 3, box)
+    assert read_object(node, cup_id).state == "held"
+    assert search_ids(node, "present") == []
+
+    # At a stamp with no transform of the hand, the cup in the hand is a new object.
+    later = wall_now(node)
+    node._frames.buffer.set_transform(camera_transform(later), "test")
+    node._on_objects(cup_array(node, later, cup_vector, seed=6, center=(0.1, 0.2, 1.1)))
+    assert cup.n_detections == 3 and len(merged(node)) == 2
 
 
 def test_a_blank_gripper_frame_parameter_stops_the_start(ros, store, folder):

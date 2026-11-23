@@ -79,7 +79,8 @@ confirmed objects and their ``on`` relations in one transaction
 ``ignore_labels``, ``match_distance``, ``other_label_similarity``,
 ``slab_thickness`` and ``recent_views`` tune the merging (docs/architecture/object-memory.md#parameters).
 ``gripper_frames`` names the TF frames of the robot's hands that a grasp may name.
-On shutdown it saves once more. Without memory mode there is no subscription, and
+Their positions at each array's stamp, looked up without waiting, let a held object
+take the detections of it in the hand. On shutdown it saves once more. Without memory mode there is no subscription, and
 the services that need a map answer NOT_READY.
 
 Every start commits a new ``store_id``. Timestamps come from the node's clock, so
@@ -146,6 +147,7 @@ from walkie_database.object_memory import persistence
 from walkie_database.object_memory.fusion import (
     DEFAULT_ANCHOR_LABELS,
     DEFAULT_IGNORED_LABELS,
+    HELD,
     Maintenance,
     MergeConfig,
     ObjectMemory,
@@ -447,11 +449,16 @@ class DatabaseNode(Node):
         self.create_timer(float(period), self._maintain_objects)
 
     def _ingest(self, message: ObjectDetectionArray) -> None:
-        """Merge a checked array's detections, in the map frame at the array's stamp."""
+        """Merge a checked array's detections, in the map frame at the array's stamp.
+
+        The grippers' positions at that stamp go with them, so that a held object's
+        track takes the detections of it in the hand.
+        """
         if not message.detections:
             return
         header = message.header
-        found = self._frames.lookup(self._map_frame, header.frame_id, rclpy.time.Time.from_msg(header.stamp))
+        stamp = rclpy.time.Time.from_msg(header.stamp)
+        found = self._frames.lookup(self._map_frame, header.frame_id, stamp)
         if found is None:
             self.tf_misses += 1
             self.get_logger().warning(
@@ -460,7 +467,23 @@ class DatabaseNode(Node):
                 throttle_duration_sec=_REJECTED_LOG_PERIOD_S,
             )
             return
-        self._memory.add(map_detections(message, found))
+        self._memory.add(map_detections(message, found), hand_positions=self._hand_positions(stamp))
+
+    def _hand_positions(self, stamp: rclpy.time.Time) -> dict[str, tuple[float, float, float]]:
+        """Where each gripper frame is in the map at *stamp*: the gripper_frames and every held object's.
+
+        Only the frames whose transform at *stamp* the buffer already holds. The
+        lookup never waits, since a robot without arms never publishes them.
+        """
+        frames = {*self._gripper_frames}
+        frames.update(t.gripper_frame for t in self._memory.tracks if t.state == HELD and t.gripper_frame)
+        positions = {}
+        for frame in sorted(frames):
+            found = self._frames.lookup_nowait(self._map_frame, frame, stamp)
+            if found is not None:
+                t = found.transform.translation
+                positions[frame] = (t.x, t.y, t.z)
+        return positions
 
     def _maintain_objects(self, publish: bool = True) -> None:
         """One round of upkeep: denoise, drop ghosts, merge, save, and publish unless told not to."""

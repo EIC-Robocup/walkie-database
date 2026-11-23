@@ -421,7 +421,7 @@ All are read-only, and read once at start in memory mode.
 | `other_label_similarity` | 0.5 | The visual value of another label for a movable track, in [0, 1]. 0 means only the same label joins without vectors |
 | `slab_thickness` | 0.05 | Metres. An anchor the memory made is not stored while more than half of its measured detections are thinner. Finite and at least 0; 0 turns the rule off, with its need for measured detections |
 | `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, keeps every place in the cloud and matches by the box around them, as before ADR-0032 |
-| `gripper_frames` | `[openarm_right_hand_tcp, openarm_left_hand_tcp]` | The hands' TF frames a `set_object_state` grasp may name. At least one, none blank |
+| `gripper_frames` | `[openarm_right_hand_tcp, openarm_left_hand_tcp]` | The hands' TF frames a `set_object_state` grasp may name. At least one, none blank. Each array looks them up at its stamp without waiting, and a frame TF does not hold then is left out |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
@@ -459,10 +459,14 @@ it from the hand, put it down at an unknown place, or handed it over. The row
 changes first, in one transaction with an `object_event` and the request's ledger
 row, and the memory's track follows once that has committed.
 
-- A `held` object keeps its points in memory but takes no detection and merges with
-  nothing, so the cup in the hand never grows a second track or stretches its box.
-  Its box is not valid and it rests on nothing. It reloads after a restart, and turns
-  `missing` after `held_timeout_s` (600 s) with no new state.
+- A `held` object keeps its points in memory and merges with nothing. It takes a
+  movable detection whose centre lies within `hand_absorb_radius_m` (0.22 m) of its
+  gripper at the array's stamp, when it answers to the label or looks like it and no
+  present object's centre lies nearer. Such a detection adds to its detection and
+  label counts but changes no points or box, so the cup in the hand never grows a second track or
+  stretches its box. Its box is not valid and it rests on nothing. It reloads after
+  a restart, and turns `missing` after `held_timeout_s` (600 s) with no new state
+  and no detection in the hand.
 - A `missing` object has no box or points in memory and a `p_exist` of 0.1. A cup
   seen at its old place again is a new object.
 - A `handed_over` object leaves the memory. Its row stays for `get_object` and the
@@ -534,6 +538,11 @@ explains the output.
   `present` at its last place. Only the robot's own grasp, lost grip, place or hand
   over (`set_object_state`) and a held object's timeout move an object out of
   `present`, and `report_sighting` still answers `NOT_READY`.
+- **The hand is found by TF only.** An array whose stamp the gripper's transform does
+  not reach yet treats the object in the hand as any other detection, and three such
+  arrays store it as a new object. An object never seen before within
+  `hand_absorb_radius_m` of a full hand counts for the held object until the hand
+  moves away, and the held object takes the names the detector gives what it holds.
 - **Top surfaces only.** A shelf's inner levels are not found, so an object inside a
   shelf gets no relation, and the memory never stores `inside`.
 - **The detector's labels set the layers.** A strip of the sofa that the detector

@@ -61,9 +61,11 @@ and the seeded anchor keeps its own.
 States (``Track.state``)
     A track is present, held or missing. SetObjectState makes a stored track held
     when the robot grasps it, and takes it out of the hand again
-    (:meth:`ObjectMemory.apply_state`). A held track keeps its cloud, but no
-    detection joins it and it merges with nothing, so the object in the hand never
-    starts a second track. Once it leaves the hand it is missing, without its cloud
+    (:meth:`ObjectMemory.apply_state`). A held track keeps its cloud and merges with
+    nothing. It takes the movable detections that lie near its gripper
+    (``hand_absorb_radius_m``) and no others, and they change none of its geometry,
+    so the object in the hand never starts a second track or stretches its box. Once
+    it leaves the hand it is missing, without its cloud
     and box, and the object's next detections start a new track where it is now;
     handed over, it leaves the memory. A held track with no news for
     ``held_timeout_s`` turns missing. On an equal match a present track takes the
@@ -77,7 +79,7 @@ from its newest spot).
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -243,6 +245,8 @@ class MergeConfig:
     hand_occlusion_px: int = 80
     # Metres. A held track takes a movable detection whose centre lies this close to
     # its gripper, and the detection changes no geometry: the object moves with the hand.
+    # It covers half a bottle's height (0.11 m), the hand's offset from the grasp
+    # (0.08 m) and the depth's noise.
     hand_absorb_radius_m: float = 0.22
     # Seconds. A held track that has had no state change and no detection near its
     # gripper for this long turns missing (cause held_timeout). 0 never times out.
@@ -638,14 +642,33 @@ class ObjectMemory:
 
     # Matching ----------------------------------------------------------------
 
-    def add(self, detections: Sequence[MapDetection]) -> list[Track]:
-        """Merge each detection into its best match or a new track, in order."""
+    def add(
+        self,
+        detections: Sequence[MapDetection],
+        *,
+        view: object | None = None,
+        hand_positions: Mapping[str, Sequence[float]] | None = None,
+    ) -> list[Track]:
+        """Merge each detection into its best match or a new track, in order.
+
+        Returns the track each kept detection went to. *hand_positions* maps gripper frames to their positions in the map at the
+        detections' stamp, for the frames whose transform was known then. A held
+        track whose gripper is among them takes the detections of the object in the
+        hand first (:meth:`_holder`). Without it no detection is taken in a hand.
+        *view*, the camera's view of the array, is not read yet.
+        """
+        hands = self._hands(hand_positions)
         joined = []
         for detection in detections:
             if detection.label in self.config.ignore_labels:
                 continue
             points = voxel_downsample(np.asarray(detection.points, dtype=np.float64), self.config.voxel_size)
             if len(points) == 0:
+                continue
+            holder = self._holder(detection, points, hands)
+            if holder is not None:
+                self._count_in_hand(holder, detection)
+                joined.append(holder)
                 continue
             track = self._best_match(detection, points)
             if track is None:
@@ -654,6 +677,57 @@ class ObjectMemory:
                 self._merge_detection(track, detection, points)
             joined.append(track)
         return joined
+
+    def _hands(self, hand_positions: Mapping[str, Sequence[float]] | None) -> list[tuple[Track, np.ndarray]]:
+        """Each held movable track whose gripper's position is known, with that position."""
+        if not hand_positions:
+            return []
+        return [
+            (track, np.asarray(hand_positions[track.gripper_frame], dtype=np.float64))
+            for track in self.tracks
+            if track.state == HELD and track.layer == MOVABLE and track.gripper_frame in hand_positions
+        ]
+
+    def _holder(
+        self, detection: MapDetection, points: np.ndarray, hands: list[tuple[Track, np.ndarray]]
+    ) -> Track | None:
+        """The held track whose object in the hand a detection shows, or None.
+
+        The detection is movable, and its centre lies within ``hand_absorb_radius_m``
+        of the track's gripper. The track answers to its label or looks like it (a
+        visual similarity above 0, as for matching). And the centre lies no nearer
+        to the centre of a present movable track than to the gripper: a separate
+        object that the hand passes keeps its detections. The nearest such gripper
+        takes it.
+        """
+        if not hands or self.config.layer_of(detection.label) != MOVABLE:
+            return None
+        center = points.mean(axis=0)
+        near = []
+        for track, hand in hands:
+            distance = float(np.linalg.norm(center - hand))
+            if distance <= self.config.hand_absorb_radius_m and (
+                _is_called(track, detection.label)
+                or self._visual(track, detection.label, detection.model, detection.embedding) > 0
+            ):
+                near.append((distance, track))
+        if not near:
+            return None
+        distance, holder = min(near, key=lambda item: item[0])
+        for track in self.tracks:
+            if track.state == PRESENT and track.layer == MOVABLE and track.matchable:
+                middle = track.box.center if track.box is not None else track.points.mean(axis=0)
+                if float(np.linalg.norm(center - np.asarray(middle))) < distance:
+                    return None
+        return holder
+
+    @staticmethod
+    def _count_in_hand(track: Track, detection: MapDetection) -> None:
+        """Count a detection of the object in the hand. Its points show where the hand is, so no geometry changes."""
+        track.labels[detection.label] = track.labels.get(detection.label, 0) + 1
+        track.n_detections += 1
+        track.last_seen = max(track.last_seen, detection.stamp)
+        track.dirty = True
 
     def _best_match(self, detection: MapDetection, points: np.ndarray) -> Track | None:
         layer = self.config.layer_of(detection.label)

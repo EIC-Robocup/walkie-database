@@ -2092,9 +2092,9 @@ def test_a_large_movable_object_keeps_its_far_side_while_its_masks_jitter_in_fro
 HAND = "openarm_right_hand_tcp"
 
 
-def bottle_track(object_id, *, n_detections=5, state=PRESENT, p_exist=0.9) -> Track:
-    """Stored bottle *object_id* at HERE, as load_tracks gives it back."""
-    points = voxel_downsample(bottle(HERE, seed=object_id), 0.025)
+def bottle_track(object_id, *, n_detections=5, state=PRESENT, p_exist=0.9, center=HERE) -> Track:
+    """Stored bottle *object_id* at *center*, as load_tracks gives it back."""
+    points = voxel_downsample(bottle(center, seed=object_id), 0.025)
     return Track(key=object_id, layer=MOVABLE, points=points, labels={"bottle": n_detections}, first_seen=1.0,
                  last_seen=2.0, n_detections=n_detections, n_views=n_detections, object_id=object_id,
                  box=upright_box(points, percentile=2.0, minimum=0.025), state=state, p_exist=p_exist,
@@ -2217,3 +2217,130 @@ def test_a_held_timeout_of_0_never_times_out():
     memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
     memory.maintain(now=1e6)
     assert cup.state == HELD and cup.state_changes == []
+
+
+# The object in the hand -------------------------------------------------------------
+
+OTHER_HAND = "openarm_left_hand_tcp"
+LIFTED = (HERE[0], HERE[1], HERE[2] + 0.1)
+
+
+def held_bottle(object_id=3, *, config=None, center=HERE, hand=HAND, others=()) -> tuple[ObjectMemory, Track]:
+    track = bottle_track(object_id, center=center)
+    memory = ObjectMemory(config, tracks=[track, *others])
+    memory.apply_state(object_id, HELD, 10.0, gripper_frame=hand)
+    return memory, track
+
+
+def above(center, height) -> tuple[float, float, float]:
+    return (center[0], center[1], center[2] + height)
+
+
+@pytest.mark.parametrize(("gap", "taken"), [(0.20, True), (0.25, False)])
+def test_a_held_track_takes_a_detection_within_hand_absorb_radius_m_and_keeps_its_geometry(gap, taken):
+    memory, cup = held_bottle()
+    points, box = cup.points.copy(), cup.box
+
+    [joined] = memory.add([seen(bottle(LIFTED, seed=20), label="bottle", stamp=11.0, camera=CAMERA)],
+                          hand_positions={HAND: above(LIFTED, gap)})
+
+    if taken:
+        assert joined is cup and len(memory.tracks) == 1
+        assert (cup.n_detections, cup.labels, cup.last_seen, cup.dirty) == (6, {"bottle": 6}, 11.0, True)
+    else:
+        assert joined is not cup and len(memory.tracks) == 2 and cup.n_detections == 5
+    memory.maintain(now=12.0)
+    # Either way the held track keeps the cloud and box of the place it was taken from.
+    assert np.array_equal(cup.points, points) and cup.box == box and cup.recent == []
+
+
+def test_a_held_track_takes_nothing_without_its_grippers_position():
+    memory, cup = held_bottle()
+    memory.add([seen(bottle(LIFTED, seed=20), label="bottle", stamp=11.0, camera=CAMERA)],
+               hand_positions={OTHER_HAND: above(LIFTED, 0.05)})
+    assert cup.n_detections == 5 and len(memory.tracks) == 2
+
+
+def test_a_separate_bottle_that_the_hand_passes_keeps_its_detection():
+    there = (HERE[0] + 0.6, HERE[1], HERE[2])
+    standing = bottle_track(4, center=there)
+    memory, held = held_bottle(others=[standing])
+    # The hand holds its bottle 0.12 m beside the standing one, both within reach of it.
+    hand = (there[0], there[1] + 0.12, there[2] + 0.04)
+
+    joined = memory.add(
+        [seen(bottle(there, seed=30), label="bottle", stamp=11.0, camera=CAMERA),
+         seen(bottle(above(hand, -0.04), seed=31), label="bottle", stamp=11.0, camera=CAMERA)],
+        hand_positions={HAND: hand},
+    )
+
+    assert joined[0] is standing and joined[1] is held
+    assert (standing.n_detections, held.n_detections, len(memory.tracks)) == (6, 6, 2)
+
+
+@pytest.mark.parametrize("unlike", ["by its name alone", "by its embedding"])
+def test_another_object_at_the_hand_that_the_held_track_neither_answers_to_nor_looks_like_is_not_taken(
+    unlike, cup_vector
+):
+    if unlike == "by its name alone":
+        memory, held = held_bottle(config=MergeConfig(other_label_similarity=0.0))
+        embedding = None
+    else:
+        memory, held = held_bottle()
+        held.model, held.embedding_sum = MODEL, cup_vector.copy()
+        embedding = -cup_vector
+
+    memory.add([seen(bottle(LIFTED, seed=40), label="cup", stamp=11.0, embedding=embedding, camera=CAMERA)],
+               hand_positions={HAND: above(LIFTED, 0.05)})
+
+    assert held.labels == {"bottle": 5}
+    [fresh] = [t for t in memory.tracks if t is not held]
+    assert fresh.labels == {"cup": 1}
+
+
+def test_the_object_in_the_hand_is_taken_under_another_name():
+    """The detector names a bottle half hidden by the fingers otherwise, as other_label_similarity allows."""
+    memory, held = held_bottle()
+    memory.add([seen(bottle(LIFTED, seed=40), label="cup", stamp=11.0, camera=CAMERA)],
+               hand_positions={HAND: above(LIFTED, 0.05)})
+    assert held.labels == {"bottle": 5, "cup": 1} and len(memory.tracks) == 1
+
+
+def test_with_both_hands_full_the_nearer_hand_takes_the_detection():
+    left = bottle_track(4, center=(HERE[0], HERE[1] + 0.4, HERE[2]))
+    memory, right = held_bottle(others=[left])
+    memory.apply_state(4, HELD, 10.0, gripper_frame=OTHER_HAND)
+    memory.add([seen(bottle(LIFTED, seed=50), label="bottle", stamp=11.0, camera=CAMERA)],
+               hand_positions={HAND: above(LIFTED, 0.15), OTHER_HAND: above(LIFTED, 0.08)})
+    assert (right.n_detections, left.n_detections) == (5, 6)
+
+
+def test_the_bottle_in_the_hand_starts_no_ghost_and_keeps_its_box_while_the_arm_lifts_and_carries_it():
+    """The gripper-following ghost of 2026-11-23: the lifted bottle started a second track, whose box grew."""
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 3)
+    memory.maintain(now=stamp)
+    [bottle_seen] = memory.tracks
+    bottle_seen.object_id = 7
+    bottle_seen.saved(bottle_seen.n_views)
+    box = bottle_seen.box
+    memory.apply_state(7, HELD, stamp, gripper_frame=HAND)
+    # Lift 0.10 m, clear 0.30 m to the side, then come home towards the robot and down,
+    # with the gripper 0.06 m above the middle of the bottle it holds.
+    path = (
+        [(0.0, 0.0, 0.02 * i) for i in range(1, 6)]
+        + [(0.0, -0.06 * i, 0.10) for i in range(1, 6)]
+        + [(-0.06 * i, -0.30, 0.10 - 0.02 * i) for i in range(1, 6)]
+    )
+    for i, (dx, dy, dz) in enumerate(path):
+        center = (HERE[0] + dx, HERE[1] + dy, HERE[2] + dz)
+        memory.add([seen(bottle(center, seed=100 + i), label="bottle", stamp=stamp, camera=CAMERA)],
+                   hand_positions={HAND: above(center, 0.06)})
+        stamp += 0.5
+        if i % 4 == 3:
+            memory.maintain(now=stamp)
+    memory.maintain(now=stamp)
+
+    assert len(memory.tracks) == 1 and memory.tracks[0] is bottle_seen
+    assert (bottle_seen.state, bottle_seen.gripper_frame, bottle_seen.n_detections) == (HELD, HAND, 3 + len(path))
+    assert bottle_seen.box == box and max(box.size[:2]) < 0.1
