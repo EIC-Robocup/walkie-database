@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from scipy.spatial.transform import Rotation
 
 from walkie_database.object_memory.fusion import (
     ANCHOR,
@@ -13,6 +14,8 @@ from walkie_database.object_memory.fusion import (
     MOVABLE,
     PRESENT,
     Box,
+    CameraView,
+    ImageBox,
     MapDetection,
     MergeConfig,
     ObjectMemory,
@@ -2344,3 +2347,205 @@ def test_the_bottle_in_the_hand_starts_no_ghost_and_keeps_its_box_while_the_arm_
     assert len(memory.tracks) == 1 and memory.tracks[0] is bottle_seen
     assert (bottle_seen.state, bottle_seen.gripper_frame, bottle_seen.n_detections) == (HELD, HAND, 3 + len(path))
     assert bottle_seen.box == box and max(box.size[:2]) < 0.1
+
+
+# Missing from view -----------------------------------------------------------------
+
+FORWARD = unit(np.subtract(HERE, CAMERA))
+RIGHT = unit(np.cross(FORWARD, (0.0, 0.0, 1.0)))  # the camera's right, when it looks at HERE
+RANGE = math.dist(CAMERA, HERE)  # 1.87 m: how far in front of CAMERA the bottle at HERE stands
+EVERY_HALF_SECOND = [10.0 + 0.5 * i for i in range(6)]  # six arrays over 2.5 s
+
+
+def look_at(camera, target) -> tuple[float, float, float, float]:
+    """The rotation (x, y, z, w) of a level optical frame at *camera* that looks straight at *target*."""
+    forward = unit(np.subtract(target, camera))
+    right = unit(np.cross(forward, (0.0, 0.0, 1.0)))
+    down = np.cross(forward, right)
+    return tuple(float(v) for v in Rotation.from_matrix(np.column_stack((right, down, forward))).as_quat())
+
+
+def looking(stamp, *, camera=CAMERA, at=HERE, classes=("bottle",), detections=(), cx=320.0) -> CameraView:
+    """A 640 by 480 view from *camera* with *at* on its optical axis, which lands on pixel (cx, 240)."""
+    return CameraView(stamp=stamp, position=tuple(camera), rotation=look_at(camera, at), width=640, height=480,
+                      fx=500.0, fy=500.0, cx=cx, cy=240.0, classes=frozenset(classes), detections=tuple(detections))
+
+
+def unseen(memory, stamps, *, hands=None, **view) -> None:
+    """Arrays with no detections, from a camera that looks at the bottle unless *view* says otherwise."""
+    for stamp in stamps:
+        memory.add([], view=looking(stamp, **view), hand_positions=hands)
+
+
+def along(fraction) -> tuple[float, float, float]:
+    """The point *fraction* of the way from CAMERA to the bottle at HERE."""
+    return tuple(float(v) for v in np.asarray(CAMERA) + fraction * (np.asarray(HERE) - np.asarray(CAMERA)))
+
+
+def from_distance(distance) -> tuple[float, float, float]:
+    """A camera *distance* metres from HERE, on the line from CAMERA through it."""
+    return tuple(float(v) for v in np.asarray(HERE) - distance * FORWARD)
+
+
+def cup_at(object_id, center) -> Track:
+    """A stored cup, which a search for bottles does not look for."""
+    track = bottle_track(object_id, center=center)
+    track.labels = {"cup": track.n_detections}
+    return track
+
+
+def test_a_bottle_no_longer_there_turns_missing_after_missing_views_clear_views_over_missing_min_s():
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    unseen(memory, [10.0, 10.5, 11.0, 11.5])
+    assert bottle_seen.state == PRESENT and bottle_seen.state_changes == [] and not bottle_seen.dirty
+    unseen(memory, [12.0])
+    assert (bottle_seen.state, bottle_seen.p_exist, bottle_seen.dirty) == (MISSING, 0.1, True)
+    assert bottle_seen.state_changes == [StateChange(PRESENT, MISSING, 12.0, "not_seen_in_view")]
+    # It keeps its cloud and box, so its place still matches.
+    assert len(bottle_seen.points) > 0 and bottle_seen.box is not None and bottle_seen.matchable
+
+
+@pytest.mark.parametrize("stamps", [
+    pytest.param([10.0, 11.0, 12.0, 13.0], id="four arrays over 3 s"),
+    pytest.param([10.0, 10.4, 10.8, 11.2, 11.6, 11.9], id="six arrays over 1.9 s"),
+])
+def test_fewer_than_missing_views_or_less_than_missing_min_s_leaves_it_present(stamps):
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    unseen(memory, stamps)
+    assert bottle_seen.state == PRESENT and bottle_seen.state_changes == []
+
+
+def test_a_detection_that_joins_it_starts_the_count_again():
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    unseen(memory, [10.0, 10.5, 11.0, 11.5])
+    memory.add([seen(bottle(HERE, seed=60), label="bottle", stamp=12.0, camera=CAMERA)], view=looking(12.0))
+    unseen(memory, [12.5, 13.0, 13.5, 14.0])
+    assert bottle_seen.state == PRESENT
+    unseen(memory, [14.5])
+    assert bottle_seen.state == MISSING
+
+
+# Each case: the view of the six arrays, the cups that stand near, and whether the bottle turns missing.
+CLEAR_VIEW_CASES = {
+    "looking the other way": ({"at": tuple(2 * np.asarray(CAMERA) - np.asarray(HERE))}, [], False),
+    "outside the image": ({"cx": -100.0}, [], False),
+    "inside the 40 px border": ({"cx": 30.0}, [], False),
+    "just inside the image past the border": ({"cx": 45.0}, [], True),
+    "beyond max_clear_range_m": ({"camera": from_distance(2.3)}, [], False),
+    "within max_clear_range_m": ({"camera": from_distance(2.1)}, [], True),
+    "nearer than min_clear_range_m": ({"camera": from_distance(0.35)}, [], False),
+    "past min_clear_range_m": ({"camera": from_distance(0.45)}, [], True),
+    "its label not searched for": ({"classes": ("cup",)}, [], False),
+    "a nearer detection's box over it": ({"detections": [ImageBox(300, 200, 340, 280, RANGE - 0.5)]}, [], False),
+    "a detection's box over it, no nearer": ({"detections": [ImageBox(300, 200, 340, 280, RANGE - 0.03)]}, [], True),
+    "a nearer detection's box beside it": ({"detections": [ImageBox(400, 200, 440, 280, RANGE - 0.5)]}, [], True),
+    "a detection with no depth over it": ({"detections": [ImageBox(300, 200, 340, 280, 0.0)]}, [], False),
+    "a nearer present object in front of it": ({}, [along(0.5)], False),
+    "a present object behind it": ({}, [along(1.3)], True),
+    # Its part in front of the camera lands far off the image.
+    "a present object beside the camera, reaching behind it": ({}, [tuple(np.asarray(CAMERA) + 0.3 * RIGHT)], True),
+    "a present object around the camera": ({}, [CAMERA], False),
+    "a gripper in front of it": ({"hands": {HAND: along(0.6)}}, [], False),
+    "a gripper less than 0.15 m behind it": ({"hands": {HAND: along(1.05)}}, [], False),
+    "a gripper well behind it": ({"hands": {HAND: along(1.15)}}, [], True),
+    "a gripper 107 px beside it": ({"hands": {HAND: tuple(np.asarray(HERE) + 0.4 * RIGHT)}}, [], True),
+}
+
+
+@pytest.mark.parametrize("case", CLEAR_VIEW_CASES)
+def test_only_a_clear_view_of_its_place_counts(case):
+    view, cups, turns_missing = CLEAR_VIEW_CASES[case]
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen, *(cup_at(10 + i, center) for i, center in enumerate(cups))])
+    unseen(memory, EVERY_HALF_SECOND, **view)
+    assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
+
+
+def test_a_held_an_unconfirmed_or_an_anchor_track_never_turns_missing_from_view():
+    held = bottle_track(3)
+    fresh = bottle_track(4, n_detections=1, center=(HERE[0], HERE[1] + 0.3, HERE[2]))
+    table = bottle_track(5, center=(HERE[0], HERE[1] - 0.3, HERE[2]))
+    fresh.object_id = None
+    table.layer, table.labels = ANCHOR, {"table": 5}
+    memory = ObjectMemory(tracks=[held, fresh, table])
+    memory.apply_state(3, HELD, 9.0, gripper_frame=HAND)
+    unseen(memory, EVERY_HALF_SECOND, classes=("bottle", "table"))
+    assert (held.state, fresh.state, table.state) == (HELD, PRESENT, PRESENT)
+
+
+def test_a_missing_bottle_seen_again_in_revive_views_arrays_is_present_again_but_not_after_one():
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    unseen(memory, [10.0, 10.5, 11.0, 11.5, 12.0])
+    assert bottle_seen.state == MISSING
+    # Two detections in one array are one sighting.
+    memory.add([seen(bottle(HERE, seed=60), label="bottle", stamp=13.0, camera=CAMERA),
+                seen(bottle(HERE, seed=61), label="bottle", stamp=13.0, camera=CAMERA)])
+    assert bottle_seen.state == MISSING and len(memory.tracks) == 1
+    memory.add([seen(bottle(HERE, seed=62), label="bottle", stamp=13.5, camera=CAMERA)])
+    assert (bottle_seen.state, bottle_seen.p_exist) == (PRESENT, 0.9)
+    assert bottle_seen.state_changes == [StateChange(PRESENT, MISSING, 12.0, "not_seen_in_view"),
+                                         StateChange(MISSING, PRESENT, 13.5, "seen_again")]
+    assert len(memory.tracks) == 1
+
+
+def stored(memory) -> None:
+    """Give each confirmed track an id and mark it saved, as the node's save does."""
+    for track in memory.confirmed():
+        if track.object_id is None:
+            track.object_id = 100 + track.key
+        track.saved(track.n_views)
+
+
+def image_of(view, points) -> ImageBox:
+    """The 2D box a detector gives for *points* in *view*, with the depth of the nearest."""
+    in_camera = view.to_camera(points)
+    us, vs = view.pixels(in_camera)
+    return ImageBox(float(us.min()), float(vs.min()), float(us.max()), float(vs.max()), float(in_camera[:, 2].min()))
+
+
+def test_three_picks_leave_one_present_bottle_at_the_newest_spot_and_the_earlier_ones_missing():
+    """The multi-pick of 2026-11-23: each pick left a lift ghost present, until seven bottle tracks stood."""
+    spots = [(HERE[0], HERE[1] + 0.25 * i, HERE[2]) for i in range(4)]
+    memory = ObjectMemory()
+    stamp = watch(memory, [spots[0]] * 3)
+    memory.maintain(now=stamp)
+    stored(memory)
+    for i in range(3):
+        [picked] = [t for t in memory.tracks if t.layer == MOVABLE and t.state == PRESENT]
+        memory.apply_state(picked.object_id, HELD, stamp, gripper_frame=HAND)
+        # The arm lifts it 0.10 m before TF has the hand: three arrays start a ghost at the lift pose.
+        lift = above(spots[i], 0.10)
+        stamp = watch(memory, [lift] * 3, start=stamp)
+        # Then it carries it up and away, with the hand's transform known.
+        for k in range(1, 4):
+            center = (lift[0], lift[1] + 0.08 * k, lift[2] + 0.15)
+            memory.add([seen(bottle(center, seed=200 + k), label="bottle", stamp=stamp, camera=CAMERA)],
+                       hand_positions={HAND: above(center, 0.06)})
+            stamp += 0.5
+        memory.maintain(now=stamp)
+        stored(memory)
+        # It puts the bottle down 0.25 m on, at a place the agent does not report.
+        memory.apply_state(picked.object_id, MISSING, stamp)
+        stamp = watch(memory, [spots[i + 1]] * 3, start=stamp)
+        memory.maintain(now=stamp)
+        stored(memory)
+        # The camera looks at the old spot six times over 2.5 s, and sees only the bottle at its new one.
+        for _ in range(6):
+            points = bottle(spots[i + 1], seed=int(stamp * 10))
+            image = image_of(looking(stamp, at=spots[i]), points)
+            memory.add([seen(points, label="bottle", stamp=stamp, camera=CAMERA)],
+                       view=looking(stamp, at=spots[i], detections=[image]))
+            stamp += 0.5
+        memory.maintain(now=stamp)
+        stored(memory)
+
+    bottles = [t for t in memory.tracks if t.layer == MOVABLE]
+    [present] = [t for t in bottles if t.state == PRESENT]
+    assert np.allclose(present.box.center, spots[3], atol=0.03)
+    # The bottle at each earlier spot, and each lift ghost.
+    assert len(bottles) == 7
+    assert all(t.state == MISSING for t in bottles if t is not present)

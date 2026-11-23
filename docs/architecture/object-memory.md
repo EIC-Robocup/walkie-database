@@ -141,7 +141,7 @@ malformed. The topic and the service never disagree about what a valid array is.
     | `points` | Its header equals the array's. `x`, `y`, `z` float32 at offsets 0, 4, 8, little-endian, dense, height 1, `point_step` 12. Empty or 30 to 2000 points, all finite with `z` above 0 |
     | `crop` | Empty, or a JPEG with the array's header, at most 512 KiB, whose frame header says that each side is 1 to 512 pixels. The node reads that header and decodes no pixels |
     | `color_shares` | Empty, or 12 finite shares that are not negative and sum to 1 |
-    | The stamp's age | At most 1 s old and at most 5 ms ahead of the node's clock. Otherwise it is `STALE`, not `INVALID`. An array that arrives before the first clock sample counts as rejected |
+    | The stamp's age | At most `max_array_age_s` (2 s) old and at most 5 ms ahead of the node's clock. Otherwise it is `STALE`, not `INVALID`. An array that arrives before the first clock sample counts as rejected |
 
 #### LocalizeObjects
 
@@ -422,11 +422,20 @@ All are read-only, and read once at start in memory mode.
 | `slab_thickness` | 0.05 | Metres. An anchor the memory made is not stored while more than half of its measured detections are thinner. Finite and at least 0; 0 turns the rule off, with its need for measured detections |
 | `recent_views` | 10 | The newest detections a movable object keeps to measure its box on its newest spot. At least 0; 0 measures the box on the whole cloud, keeps every place in the cloud and matches by the box around them, as before ADR-0032 |
 | `gripper_frames` | `[openarm_right_hand_tcp, openarm_left_hand_tcp]` | The hands' TF frames a `set_object_state` grasp may name. At least one, none blank. Each array looks them up at its stamp without waiting, and a frame TF does not hold then is left out |
+| `max_array_age_s` | 2.0 | Seconds. An older array is refused as `STALE`, here and in `localize_objects`. On the robot, arrays arrive 0.6 to 1.7 s after their stamp. Finite and above 0 |
+| `missing_views` | 5 | Clear views of a present object's empty place that turn it `missing` ([Missing from view](#missing-from-view)). At least 1 |
+| `missing_min_s` | 2.0 | Seconds from the first of those clear views to the last. Finite and at least 0 |
+| `revive_views` | 2 | Arrays with detections that must join a `missing` object, at distinct stamps, before it is `present` again. At least 1 |
+| `min_clear_range_m` | 0.40 | Metres. A box centre nearer the camera is not in clear view. Above 0 and at most `max_clear_range_m` |
+| `max_clear_range_m` | 2.20 | Metres. A box centre farther away is not in clear view. Finite |
+| `frustum_margin_px` | 40 | Pixels. A box centre that lands this close to the image border is not in clear view. At least 0 |
+| `hand_occlusion_px` | 80 | Pixels. A gripper that lands this close to a box centre, and is not 0.15 m or more behind it, hides it. At least 0 |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
 `object_memory/fusion.py`. So are the newest spot's `viewpoint_distance`, `spot_distance`,
-`spot_views`, `move_gap_s` and `settle_s`. The replay tool can override every field.
+`spot_views`, `move_gap_s` and `settle_s`, and `held_timeout_s` and `hand_absorb_radius_m`.
+The replay tool can override every field.
 `MergeConfig` refuses a negative or non-finite `move_gap_s` or `settle_s`, either of
 which could turn forgetting off without a word. 0 is allowed for both: a
 `move_gap_s` of 0 never sees a move, and a `settle_s` of 0 forgets the place left at
@@ -467,13 +476,40 @@ row, and the memory's track follows once that has committed.
   stretches its box. Its box is not valid and it rests on nothing. It reloads after
   a restart, and turns `missing` after `held_timeout_s` (600 s) with no new state
   and no detection in the hand.
-- A `missing` object has no box or points in memory and a `p_exist` of 0.1. A cup
-  seen at its old place again is a new object.
+- An object `set_object_state` makes `missing` has no box or points in memory and a
+  `p_exist` of 0.1. A cup seen at its old place again is a new object. One that
+  turned missing from view keeps them (see below).
 - A `handed_over` object leaves the memory. Its row stays for `get_object` and the
   audit, and a default search leaves it out.
 
 The markers and the cloud show present objects only, and `find_objects` returns
 present objects only.
+
+### Missing from view
+
+Every array, with or without detections, also tells where the camera looked: its
+`camera_info`, the camera's pose at its stamp and the `classes` the detector was asked
+for. A confirmed `present` movable object that none of the array's detections joined
+counts a clear view of its empty place when all of these hold:
+
+- its label is in the array's `classes`;
+- its box centre lies `min_clear_range_m` to `max_clear_range_m` (0.4 to 2.2 m) in
+  front of the camera, and lands at least `frustum_margin_px` (40 px) inside the image;
+- no detection of the array covers that pixel with its 2D box and has its nearest
+  point 0.05 m nearer. A detection with no points covers what is under it;
+- no other present object's projected box covers that pixel with its centre 0.05 m
+  nearer;
+- no gripper lands within `hand_occlusion_px` (80 px) of it, unless it is 0.15 m or
+  more behind it.
+
+After `missing_views` (5) clear views, the last at least `missing_min_s` (2 s) after
+the first, the object turns `missing` with a `p_exist` of 0.1, and the store records
+an `object_event` with the cause `not_seen_in_view`. A view that is not clear counts
+nothing, and a detection that joins the object starts the count again. The object
+keeps its box and points, so detections at its place still join it. Once detections
+of `revive_views` (2) arrays with distinct stamps have joined it, it is `present`
+again (cause `seen_again`). On an equal match a present object takes a detection
+before a missing one.
 
 ### RViz and Foxglove
 
@@ -534,10 +570,18 @@ explains the output.
 
 ## Known limits
 
-- **Objects never expire on their own.** An object that someone else takes away stays
-  `present` at its last place. Only the robot's own grasp, lost grip, place or hand
-  over (`set_object_state`) and a held object's timeout move an object out of
-  `present`, and `report_sighting` still answers `NOT_READY`.
+- **Only a clear view finds an object gone.** An object that someone else takes away
+  stays `present` until the camera has looked at its place clearly enough
+  ([Missing from view](#missing-from-view)), and an object the robot never looks at
+  again never turns missing. `report_sighting` still answers `NOT_READY`.
+- **Furniture in front of an object hides it.** A table's detection or box that covers
+  an object on it and reaches nearer the camera blocks every clear view of that
+  object, so an object taken off a table seen from the front may stay `present`. The
+  check compares the nearest point of a detection and the centre of a box, not depth
+  at the object's pixel.
+- **Clear views add up over any time.** Views that are not clear neither count nor
+  reset, so five clear views spread over a long time turn an object missing, and
+  revival has no time window either.
 - **The hand is found by TF only.** An array whose stamp the gripper's transform does
   not reach yet treats the object in the hand as any other detection, and three such
   arrays store it as a new object. An object never seen before within

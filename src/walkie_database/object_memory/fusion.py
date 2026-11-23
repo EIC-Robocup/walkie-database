@@ -71,6 +71,20 @@ States (``Track.state``)
     ``held_timeout_s`` turns missing. On an equal match a present track takes the
     detection before a missing one, and in a merge a present track keeps its id.
 
+Missing from view (``ObjectMemory.add`` with a :class:`CameraView`)
+    An array also tells where the camera looked. A confirmed present movable track
+    with a box that none of the array's detections joined counts a clear view when
+    the detector was asked for its label, its box centre lies between
+    ``min_clear_range_m`` and ``max_clear_range_m`` in front of the camera and
+    projects at least ``frustum_margin_px`` inside the image, and nothing hides it:
+    no detection whose 2D box covers that pixel and whose nearest point is nearer,
+    no other present track whose projected box covers it and whose centre is
+    nearer, and no gripper that projects within ``hand_occlusion_px`` of it and is
+    not well behind it. After ``missing_views`` clear views over at least
+    ``missing_min_s`` it turns missing and keeps its cloud and box, so it still
+    matches. A detection that joins it starts the count again, and
+    ``revive_views`` arrays that show a missing track make it present again.
+
 See docs/architecture/object-memory.md, ADR-0025 (matching without embeddings),
 ADR-0026 (top surfaces and ``on`` relations) and ADR-0032 (a movable object's box
 from its newest spot).
@@ -99,6 +113,12 @@ PRESENT, HELD, MISSING, HANDED_OVER = "present", "held", "missing", "handed_over
 # p_exist of an object that is where the store has it, and of one that is not.
 PRESENT_P_EXIST = 0.9
 MISSING_P_EXIST = 0.1
+# Metres. A detection or a present track hides a track's box centre from the camera
+# when it is this much nearer. A gripper hides it unless it is this much farther.
+NEARER_BY_M = 0.05
+HAND_BEHIND_BY_M = 0.15
+# Metres. A point this close to the camera's image plane, or behind it, has no pixel.
+_MIN_DEPTH = 1e-6
 
 
 def p_exist_for(state: str, p_exist: float) -> float:
@@ -227,10 +247,11 @@ class MergeConfig:
     # place and stays one track. Finite and at least 0; 0 forgets the place at the
     # upkeep that sees the move.
     settle_s: float = 5.0
-    # A present movable track turns missing once this many arrays in a row had a clear
-    # view of its box and none of their detections joined it, over at least
-    # missing_min_s seconds. A missing track that kept its cloud turns present again
-    # once revive_views arrays showed it.
+    # A present movable track turns missing once this many arrays had a clear view of
+    # its box and none of their detections joined it, the last at least missing_min_s
+    # seconds after the first. A view that is not clear counts nothing, and a detection
+    # that joins the track starts the count again. A missing track that kept its cloud
+    # turns present again once detections of revive_views arrays joined it.
     missing_views: int = 5
     missing_min_s: float = 2.0
     revive_views: int = 2
@@ -257,7 +278,7 @@ class MergeConfig:
     ignore_labels: tuple[str, ...] = DEFAULT_IGNORED_LABELS
 
     def __post_init__(self) -> None:
-        # None is a node parameter, but the replay and tests set them. Out of range,
+        # The replay and tests set them without the node's checks. Out of range,
         # they would change a rule without a word: a negative or NaN move_gap_s sees no
         # move, a NaN settle_s never forgets the place left, and a NaN held_timeout_s
         # never times out.
@@ -367,6 +388,57 @@ class MapDetection:
     color_shares: tuple[float, ...] | None = None
 
 
+@dataclass(frozen=True)
+class ImageBox:
+    """One detection of an array in its image: its 2D box in pixels, and how far its nearest point is.
+
+    *min_z* is the camera-frame depth of the detection's nearest point, 0 when it has
+    no points, so that a detection whose depth is unknown hides what it covers.
+    """
+
+    u_min: float
+    v_min: float
+    u_max: float
+    v_max: float
+    min_z: float
+
+    def covers(self, u: float, v: float) -> bool:
+        return self.u_min <= u <= self.u_max and self.v_min <= v <= self.v_max
+
+
+@dataclass(frozen=True)
+class CameraView:
+    """Where the camera looked when it took one array, and what the detector looked for.
+
+    *position* and *rotation* (x, y, z, w) are the camera's optical frame in the map:
+    x right, y down, z forward. The image size and pinhole intrinsics come from the
+    array's camera_info, *classes* are the labels the detector was asked for, and
+    *detections* holds every detection of the array, with or without points.
+    """
+
+    stamp: float
+    position: tuple[float, float, float]
+    rotation: tuple[float, float, float, float]
+    width: int
+    height: int
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    classes: frozenset[str]
+    detections: tuple[ImageBox, ...] = ()
+
+    def to_camera(self, points) -> np.ndarray:
+        """Points in the map, as N rows of x, y, z in the camera's optical frame."""
+        offset = np.asarray(points, dtype=np.float64).reshape(-1, 3) - np.asarray(self.position, dtype=np.float64)
+        return offset @ rotation_matrix(self.rotation)
+
+    def pixels(self, points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where points in the optical frame, in front of the camera, land in the image: u and v."""
+        points = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        return self.fx * points[:, 0] / points[:, 2] + self.cx, self.fy * points[:, 1] / points[:, 2] + self.cy
+
+
 @dataclass
 class Track:
     """One object being merged. *object_id* is None until the store holds it."""
@@ -417,9 +489,9 @@ class Track:
     p_exist: float = PRESENT_P_EXIST
     gripper_frame: str | None = None
     held_since: float | None = None
-    # Clear views in a row that showed nothing of a present track, since the first of
-    # them, and the arrays that showed a missing track again. In memory only, as
-    # recent is.
+    # Clear views that showed nothing of a present track since a detection last joined
+    # it, and the stamp of the first; and the stamps of the arrays whose detections
+    # joined a missing track. In memory only, as recent is.
     miss_views: int = 0
     first_miss_stamp: float | None = None
     revive_stamps: set[float] = field(default_factory=set)
@@ -632,6 +704,24 @@ def _is_called(track: Track, label: str) -> bool:
     return label == track.label if track.layer == ANCHOR else label in track.labels
 
 
+def _in_front(corners: np.ndarray) -> np.ndarray:
+    """The points whose hull is the part of a box, given by its corners in an optical frame, in front of the camera.
+
+    These are the corners in front, and where each segment between a corner in front
+    and one behind crosses the plane _MIN_DEPTH ahead. Every such point lies in the
+    box, so the hull is the part in front exactly. No points when none is in front.
+    """
+    depths = corners[:, 2]
+    ahead = depths > _MIN_DEPTH
+    if ahead.all() or not ahead.any():
+        return corners[ahead]
+    first, second = np.triu_indices(len(corners), 1)
+    crossing = ahead[first] != ahead[second]
+    a, b = corners[first[crossing]], corners[second[crossing]]
+    share = (_MIN_DEPTH - a[:, 2]) / (b[:, 2] - a[:, 2])
+    return np.vstack((corners[ahead], a + share[:, None] * (b - a)))
+
+
 class ObjectMemory:
     """The tracks of one map, and the rules that merge detections into them."""
 
@@ -646,7 +736,7 @@ class ObjectMemory:
         self,
         detections: Sequence[MapDetection],
         *,
-        view: object | None = None,
+        view: CameraView | None = None,
         hand_positions: Mapping[str, Sequence[float]] | None = None,
     ) -> list[Track]:
         """Merge each detection into its best match or a new track, in order.
@@ -655,7 +745,10 @@ class ObjectMemory:
         detections' stamp, for the frames whose transform was known then. A held
         track whose gripper is among them takes the detections of the object in the
         hand first (:meth:`_holder`). Without it no detection is taken in a hand.
-        *view*, the camera's view of the array, is not read yet.
+        *view*, where the camera looked when it took the array, counts a clear view
+        of each present track the array should have shown and did not
+        (:meth:`_observe_view`); an array with no detections still has one. Without
+        it no track turns missing from view.
         """
         hands = self._hands(hand_positions)
         joined = []
@@ -675,7 +768,11 @@ class ObjectMemory:
                 track = self._new_track(detection, points)
             else:
                 self._merge_detection(track, detection, points)
+                self._seen(track, detection.stamp)
             joined.append(track)
+        if view is not None:
+            grippers = list((hand_positions or {}).values())
+            self._observe_view(view, {track.key for track in joined}, grippers)
         return joined
 
     def _hands(self, hand_positions: Mapping[str, Sequence[float]] | None) -> list[tuple[Track, np.ndarray]]:
@@ -850,6 +947,118 @@ class ObjectMemory:
         if self.config.recent_views <= 0:
             return []
         return sorted(views, key=lambda view: view.stamp)[-self.config.recent_views :]
+
+    # Missing from view -------------------------------------------------------
+
+    def _seen(self, track: Track, stamp: float) -> None:
+        """A detection joined *track*: its clear views count from 0 again, and a missing track may be back.
+
+        A missing track turns present once detections of revive_views arrays, told
+        apart by their stamps, joined it.
+        """
+        track.miss_views, track.first_miss_stamp = 0, None
+        if track.state != MISSING:
+            return
+        track.revive_stamps.add(stamp)
+        if len(track.revive_stamps) >= self.config.revive_views:
+            track.state = PRESENT
+            track.p_exist = p_exist_for(PRESENT, track.p_exist)
+            track.revive_stamps.clear()
+            track.state_changes.append(StateChange(MISSING, PRESENT, stamp, "seen_again"))
+            track.dirty = True
+
+    def _observe_view(self, view: CameraView, joined: set[int], grippers: Sequence[Sequence[float]]) -> None:
+        """Count a clear view of each present track the array should have shown, and turn missing the long unseen.
+
+        A track counts when it is confirmed, movable, not seeded, present and boxed;
+        no detection of the array joined it (*joined* holds the keys of those that
+        did); the detector was asked for its label; its box centre lies
+        min_clear_range_m to max_clear_range_m in front of the camera and projects at
+        least frustum_margin_px inside the image; and nothing nearer hides it
+        (:meth:`_hidden`). *grippers* are the grippers' positions in the map. After
+        missing_views such views, the last at least missing_min_s after the first,
+        the track turns missing. It keeps its cloud and box, so it still matches.
+        """
+        config = self.config
+        candidates = [
+            track for track in self.tracks
+            if track.state == PRESENT and track.layer == MOVABLE and not track.fixed and track.box is not None
+            and track.key not in joined and track.label in view.classes and track.confirmed(config)
+        ]
+        if not candidates:
+            return
+        screens = self._screens(view)
+        hands = view.to_camera(grippers) if len(grippers) else np.zeros((0, 3))
+        margin = config.frustum_margin_px
+        for track in candidates:
+            center = view.to_camera(track.box.center)
+            depth = float(center[0, 2])
+            if depth <= _MIN_DEPTH or not config.min_clear_range_m <= depth <= config.max_clear_range_m:
+                continue
+            us, vs = view.pixels(center)
+            u, v = float(us[0]), float(vs[0])
+            if not (margin <= u <= view.width - margin and margin <= v <= view.height - margin):
+                continue
+            if self._hidden(track, view, u, v, depth, screens, hands):
+                continue
+            track.miss_views += 1
+            if track.first_miss_stamp is None:
+                track.first_miss_stamp = view.stamp
+            if track.miss_views >= config.missing_views and view.stamp - track.first_miss_stamp >= config.missing_min_s:
+                track.state = MISSING
+                track.p_exist = p_exist_for(MISSING, track.p_exist)
+                track.miss_views, track.first_miss_stamp = 0, None
+                track.state_changes.append(StateChange(PRESENT, MISSING, view.stamp, "not_seen_in_view"))
+                track.dirty = True
+
+    def _screens(self, view: CameraView) -> list[tuple[Track, float, ImageBox]]:
+        """Each present boxed track in front of the camera, with the depth of its box centre and its box's image.
+
+        The image is the rectangle around the pixels of the part of the box in front
+        of the camera (:func:`_in_front`).
+        """
+        screens = []
+        for track in self.tracks:
+            if track.state != PRESENT or track.box is None:
+                continue
+            box = track.box
+            corners = view.to_camera([(x, y, z) for x, y in box.footprint() for z in (box.bottom, box.top)])
+            front = _in_front(corners)
+            if len(front) == 0:
+                continue
+            us, vs = view.pixels(front)
+            image = ImageBox(float(us.min()), float(vs.min()), float(us.max()), float(vs.max()), float(front[:, 2].min()))
+            screens.append((track, float(view.to_camera(box.center)[0, 2]), image))
+        return screens
+
+    def _hidden(
+        self,
+        track: Track,
+        view: CameraView,
+        u: float,
+        v: float,
+        depth: float,
+        screens: list[tuple[Track, float, ImageBox]],
+        hands: np.ndarray,
+    ) -> bool:
+        """Whether something nearer the camera hides *track*'s box centre, at pixel (u, v) and *depth* metres.
+
+        That is a detection of the array whose 2D box covers the pixel and whose
+        nearest point is NEARER_BY_M nearer; another present track whose box's image
+        covers it and whose box centre is that much nearer; or a gripper less than
+        HAND_BEHIND_BY_M behind it that lands within hand_occlusion_px of it. *hands*
+        are the grippers in the optical frame.
+        """
+        front = depth - NEARER_BY_M
+        if any(image.min_z < front and image.covers(u, v) for image in view.detections):
+            return True
+        if any(other is not track and centre < front and image.covers(u, v) for other, centre, image in screens):
+            return True
+        near = hands[(hands[:, 2] > _MIN_DEPTH) & (hands[:, 2] < depth + HAND_BEHIND_BY_M)]
+        if len(near) == 0:
+            return False
+        us, vs = view.pixels(near)
+        return bool(np.any(np.hypot(us - u, vs - v) <= self.config.hand_occlusion_px))
 
     # Upkeep ------------------------------------------------------------------
 
@@ -1159,7 +1368,8 @@ class ObjectMemory:
 
         HELD keeps the track's cloud and box, but takes it out of matching and
         merging. MISSING drops its cloud and box, so that the object's next detections
-        start a new track wherever it is now. HANDED_OVER drops the track. No state
+        start a new track wherever it is now; unlike a track missing from view, it
+        cannot be seen again. HANDED_OVER drops the track. No state
         change is queued, since the caller recorded it, and the track stays clean.
         Returns the track, or None when the memory does not hold the object.
         """

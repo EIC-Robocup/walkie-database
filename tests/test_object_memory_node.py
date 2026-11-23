@@ -379,3 +379,75 @@ def test_the_gripper_frames_parameter_names_the_hands_a_grasp_may_name(ros, stor
         assert change_state(node, cup_id, "grasp_succeeded", hand="tool0").status.code == OK
     finally:
         node.destroy_node()
+
+
+# Missing from view -------------------------------------------------------------
+
+
+def empty_array(node):
+    """An array that shows nothing, from the camera that saw the cup."""
+    stamp = wall_now(node)
+    node._frames.buffer.set_transform(camera_transform(stamp), "test")
+    node._on_objects(observation(stamp, []))
+
+
+def test_empty_arrays_turn_a_cup_no_longer_there_missing_and_two_sightings_bring_it_back(
+    ros, store, folder, cup_vector
+):
+    # missing_min_s 0, so that the test need not wait 2 s of wall time.
+    node = memory_node(store, folder, confirm_views=2, missing_min_s=0.0)
+    try:
+        assert node._memory.config.missing_min_s == 0.0
+        cup_id = stored_cup(node, cup_vector)
+        [cup] = merged(node)
+        for _ in range(4):
+            empty_array(node)
+        assert cup.state == "present"
+        empty_array(node)
+        assert (cup.state, cup.p_exist) == ("missing", 0.1)
+
+        node._maintain_objects()
+        missing = read_object(node, cup_id)
+        assert (missing.state, missing.geometry_valid) == ("missing", True)
+        assert search_ids(node, "present") == []
+
+        for seed in (7, 8):
+            stamp = wall_now(node)
+            node._frames.buffer.set_transform(camera_transform(stamp), "test")
+            node._on_objects(cup_array(node, stamp, cup_vector, seed))
+        node._maintain_objects()
+        assert len(merged(node)) == 1 and merged(node)[0] is cup
+        assert read_object(node, cup_id).state == "present"
+        assert search_ids(node, "present") == [cup_id]
+    finally:
+        node.destroy_node()
+
+
+def test_an_empty_array_with_no_transform_is_counted(node):
+    node._on_objects(observation(wall_now(node), []))
+    assert node.tf_misses == 1
+
+
+@pytest.mark.parametrize(("parameters", "match"), [
+    ({"missing_views": 0}, "missing_views and revive_views must be at least 1"),
+    ({"revive_views": 0}, "missing_views and revive_views must be at least 1"),
+    ({"missing_min_s": -1.0}, "missing_min_s must be finite and at least 0"),
+    ({"min_clear_range_m": 0.0}, "min_clear_range_m must be above 0"),
+    ({"min_clear_range_m": 3.0}, "min_clear_range_m must be above 0"),
+    ({"max_clear_range_m": float("inf")}, "min_clear_range_m must be above 0"),
+    ({"frustum_margin_px": -1}, "frustum_margin_px and hand_occlusion_px must be at least 0"),
+    ({"hand_occlusion_px": -1}, "frustum_margin_px and hand_occlusion_px must be at least 0"),
+])
+def test_a_missing_from_view_parameter_out_of_range_stops_the_start(ros, store, folder, parameters, match):
+    with pytest.raises(MapGateError, match=match):
+        memory_node(store, folder, **parameters)
+
+
+def test_the_missing_from_view_parameters_reach_the_memory(ros, store, folder):
+    values = {"missing_views": 7, "missing_min_s": 3.5, "revive_views": 3, "min_clear_range_m": 0.5,
+              "max_clear_range_m": 1.8, "frustum_margin_px": 20, "hand_occlusion_px": 60}
+    node = memory_node(store, folder, **values)
+    try:
+        assert {name: getattr(node._memory.config, name) for name in values} == values
+    finally:
+        node.destroy_node()

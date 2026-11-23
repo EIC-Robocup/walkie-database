@@ -33,6 +33,7 @@ from walkie_database_msgs.srv import (
 )
 from walkie_vision_msgs.msg import ObjectDetectionArray
 
+from walkie_database.maps import MapGateError
 from walkie_database.node import DatabaseNode
 from walkie_database.ros.frames import LOOKUP_TIMEOUT
 from walkie_database.store.connection import connect
@@ -272,8 +273,33 @@ def test_a_fake_model_fails_the_whole_request(node):
 
 def test_stale_and_future_arrays_are_refused(node):
     now = wall_now(node)
-    assert localize(node, observation(now - 2.0, [None])).status.code == STALE
+    assert localize(node, observation(now - 3.0, [None])).status.code == STALE
     assert localize(node, observation(now + 2.0, [None])).status.code == STALE
+
+
+def test_the_max_array_age_s_parameter_sets_how_old_an_array_may_be(ros, store, folder):
+    default = memory_node(store, folder)
+    try:
+        now = wall_now(default)
+        assert localize(default, observation(now - 1.5, [None])).status.code == OK
+        default._on_objects(observation(now - 1.5, []))
+        assert default._observations.rejected == 0
+    finally:
+        default.destroy_node()
+    strict = memory_node(store, folder, max_array_age_s=1.0)
+    try:
+        now = wall_now(strict)
+        assert localize(strict, observation(now - 1.5, [None])).status.code == STALE
+        strict._on_objects(observation(now - 1.5, []))
+        assert strict._observations.rejected == 1
+    finally:
+        strict.destroy_node()
+
+
+@pytest.mark.parametrize("age", [0.0, -1.0, float("nan"), float("inf")])
+def test_a_max_array_age_s_out_of_range_stops_the_start(ros, store, folder, age):
+    with pytest.raises(MapGateError, match="max_array_age_s must be finite and above 0"):
+        memory_node(store, folder, max_array_age_s=age)
 
 
 def test_a_long_status_message_stays_within_the_contract(node):

@@ -9,10 +9,12 @@ that passes is counted and kept in one slot, which the next array replaces. The 
 then fuses its detections into the object memory (ADR-0011).
 
 :func:`map_detections` then turns a checked ObjectDetectionArray into map-frame
-detections for the object memory. The node and ``tools/replay_memory.py`` both call
-it, so a recording replayed offline is merged exactly as the node merges it live.
-The array must already have passed :func:`check_observation`, and *transform* is the
-camera's pose in the map frame at the array's stamp.
+detections for the object memory, and :func:`camera_view` into where the camera
+looked, which lets the memory notice an object that is no longer where it was. The
+node and ``tools/replay_memory.py`` both call them, so a recording replayed offline
+is merged exactly as the node merges it live. The array must already have passed
+:func:`check_observation`, and *transform* is the camera's pose in the map frame at
+the array's stamp.
 """
 
 from __future__ import annotations
@@ -30,9 +32,11 @@ from vision_msgs.msg import BoundingBox2D
 from walkie_vision_msgs.msg import ObjectDetection, ObjectDetectionArray
 
 from walkie_database.errors import Rejected
-from walkie_database.object_memory.fusion import MapDetection, rotation_matrix
+from walkie_database.object_memory.fusion import CameraView, ImageBox, MapDetection, rotation_matrix
 
-MAX_ARRAY_AGE_S = 1.0
+# Seconds. The oldest an array may be, unless the node's max_array_age_s says
+# otherwise. Vision lags 0.6 to 1.7 s on the robot.
+MAX_ARRAY_AGE_S = 2.0
 MAX_FUTURE_S = 0.005
 
 MIN_CLOUD_POINTS = 30
@@ -58,12 +62,18 @@ def stamp_seconds(stamp: Time) -> float:
 
 
 def check_observation(
-    msg: ObjectDetectionArray, *, models: Mapping[str, int], map_frame: str, now: float
+    msg: ObjectDetectionArray,
+    *,
+    models: Mapping[str, int],
+    map_frame: str,
+    now: float,
+    max_age_s: float = MAX_ARRAY_AGE_S,
 ) -> None:
     """Raise Rejected unless an array is well formed and fresh.
 
     *models* holds the length of each object vector table in the store, so a fake
-    model's vector, which has no table, is refused. *now* is the node's clock.
+    model's vector, which has no table, is refused. *now* is the node's clock, and
+    an array more than *max_age_s* older is stale.
     """
     problem = _array_problem(msg, map_frame) or next(
         (
@@ -76,8 +86,8 @@ def check_observation(
     if problem is not None:
         raise Rejected("INVALID", problem)
     age = now - stamp_seconds(msg.header.stamp)
-    if age > MAX_ARRAY_AGE_S:
-        raise Rejected("STALE", f"The array is {age:.3f} s old, over the {MAX_ARRAY_AGE_S} s limit.")
+    if age > max_age_s:
+        raise Rejected("STALE", f"The array is {age:.3f} s old, over the {max_age_s} s limit.")
     if -age > MAX_FUTURE_S:
         raise Rejected(
             "STALE",
@@ -268,9 +278,10 @@ class ObservationSlot:
     all that stays. A refused array leaves the slot as it was.
     """
 
-    def __init__(self, models: Mapping[str, int], map_frame: str) -> None:
+    def __init__(self, models: Mapping[str, int], map_frame: str, *, max_age_s: float = MAX_ARRAY_AGE_S) -> None:
         self._models = dict(models)
         self._map_frame = map_frame
+        self._max_age_s = max_age_s
         self.received = 0
         self.rejected = 0
         self.latest: ObjectDetectionArray | None = None
@@ -285,7 +296,7 @@ class ObservationSlot:
         try:
             if now is None:
                 raise Rejected("STALE", "No clock sample has arrived, so the array's age is unknown.")
-            check_observation(msg, models=self._models, map_frame=self._map_frame, now=now)
+            check_observation(msg, models=self._models, map_frame=self._map_frame, now=now, max_age_s=self._max_age_s)
         except Rejected as e:
             self.rejected += 1
             return str(e)
@@ -320,3 +331,33 @@ def map_detections(message: ObjectDetectionArray, transform: TransformStamped) -
             )
         )
     return detections
+
+
+def camera_view(message: ObjectDetectionArray, transform: TransformStamped) -> CameraView:
+    """Where the camera looked when it took a checked array, and what the detector looked for.
+
+    Every detection gives its 2D box with the depth of its nearest point in the
+    camera frame, or 0 when it has no points, since its depth is then unknown.
+    """
+    t, r = transform.transform.translation, transform.transform.rotation
+    info = message.camera_info
+    boxes = []
+    for detection in message.detections:
+        bbox = detection.bbox
+        u, v = bbox.center.position.x, bbox.center.position.y
+        half_u, half_v = bbox.size_x / 2, bbox.size_y / 2
+        min_z = float(cloud_points(detection.points)[:, 2].min()) if detection.points.width else 0.0
+        boxes.append(ImageBox(u - half_u, v - half_v, u + half_u, v + half_v, min_z))
+    return CameraView(
+        stamp=stamp_seconds(message.header.stamp),
+        position=(t.x, t.y, t.z),
+        rotation=(r.x, r.y, r.z, r.w),
+        width=info.width,
+        height=info.height,
+        fx=info.k[0],
+        fy=info.k[4],
+        cx=info.k[2],
+        cy=info.k[5],
+        classes=frozenset(message.classes),
+        detections=tuple(boxes),
+    )

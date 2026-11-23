@@ -29,6 +29,8 @@ from walkie_database.geometry import rotate
 from walkie_database.ros.vision_input import cloud_points
 
 LOOKUP_TIMEOUT = Duration(seconds=0.05)
+# The OpenArm hands' tool frames, as the agent names them in SetObjectState.
+DEFAULT_GRIPPER_FRAMES = ("openarm_right_hand_tcp", "openarm_left_hand_tcp")
 # tf2 polls only for a timeout above 0, so a lookup with this one never waits.
 NO_WAIT = Duration()
 # Any jump back of the clock, however small, means that the sim restarted. Old

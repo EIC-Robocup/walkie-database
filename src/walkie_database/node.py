@@ -69,9 +69,14 @@ must match them and ``use_sim_time``. A mismatch stops the start before any serv
 exists. A seeded store's anchors are stamped once, on the first clock sample.
 
 Memory mode also takes the arrays on the ``objects_topic`` parameter's topic. It
-checks and counts each one. A valid array's points go to the map frame with TF at
-the array's exact stamp, and the object memory merges them into objects
-(``walkie_database.object_memory.fusion``). An array with no transform at its stamp is
+checks and counts each one, and refuses an array more than ``max_array_age_s`` old.
+A valid array's points go to the map frame with TF at the array's exact stamp, and
+the object memory merges them into objects (``walkie_database.object_memory.fusion``).
+An array with no detections is merged too, since it shows where the camera looked:
+an object no longer at its place turns missing after clear views of it, and comes
+back when seen again. ``missing_views``, ``missing_min_s``, ``revive_views``,
+``min_clear_range_m``, ``max_clear_range_m``, ``frustum_margin_px`` and
+``hand_occlusion_px`` tune that. An array with no transform at its stamp is
 counted and dropped. Every ``merge_period_s`` the memory denoises, boxes and
 deduplicates its objects, measures the anchors' top surfaces, and writes the
 confirmed objects and their ``on`` relations in one transaction
@@ -154,7 +159,7 @@ from walkie_database.object_memory.fusion import (
 )
 from walkie_database.objects import OBJECT
 from walkie_database.queries import DEFAULT_THING_COSINE, ObjectRepository
-from walkie_database.ros.frames import FrameSource, localize
+from walkie_database.ros.frames import DEFAULT_GRIPPER_FRAMES, FrameSource, localize
 from walkie_database.ros.markers import cloud_message as memory_cloud_message
 from walkie_database.ros.markers import marker_array
 from walkie_database.ros.messages import (
@@ -172,7 +177,13 @@ from walkie_database.ros.messages import (
     to_query,
 )
 from walkie_database.ros.messages import to_time as _time
-from walkie_database.ros.vision_input import ObservationSlot, check_observation, map_detections
+from walkie_database.ros.vision_input import (
+    MAX_ARRAY_AGE_S,
+    ObservationSlot,
+    camera_view,
+    check_observation,
+    map_detections,
+)
 from walkie_database.store.connection import connect, transaction
 from walkie_database.store.lock import StoreLock, StoreLocked
 from walkie_database.store.migrate import migrate
@@ -229,8 +240,6 @@ _SNAPSHOT_QOS = QoSProfile(
 _REJECTED_LOG_PERIOD_S = 5.0
 _MAX_STATUS_MESSAGE = 512
 DEFAULT_MERGE_PERIOD_S = 2.0
-# The OpenArm hands' tool frames, as the agent names them in SetObjectState.
-DEFAULT_GRIPPER_FRAMES = ("openarm_right_hand_tcp", "openarm_left_hand_tcp")
 
 
 class _ClockNotReady(ValueError):
@@ -287,6 +296,7 @@ class DatabaseNode(Node):
         self.publication_sequence = 0
         self._frames: FrameSource | None = None
         self._observations: ObservationSlot | None = None
+        self._max_array_age_s = MAX_ARRAY_AGE_S
         self._map_frame = ""
         self._object_models: dict[str, int] = {}
         # The only way a query handler reaches the store (ADR-0021).
@@ -416,6 +426,28 @@ class DatabaseNode(Node):
         thickness = self.declare_parameter("slab_thickness", MergeConfig.slab_thickness, _READ_ONLY).value
         recent = self.declare_parameter("recent_views", MergeConfig.recent_views, _READ_ONLY).value
         hands = self.declare_parameter("gripper_frames", list(DEFAULT_GRIPPER_FRAMES), _READ_ONLY).value
+        missing_views = self.declare_parameter("missing_views", MergeConfig.missing_views, _READ_ONLY).value
+        missing_min = self.declare_parameter("missing_min_s", MergeConfig.missing_min_s, _READ_ONLY).value
+        revive = self.declare_parameter("revive_views", MergeConfig.revive_views, _READ_ONLY).value
+        nearest = self.declare_parameter("min_clear_range_m", MergeConfig.min_clear_range_m, _READ_ONLY).value
+        farthest = self.declare_parameter("max_clear_range_m", MergeConfig.max_clear_range_m, _READ_ONLY).value
+        border = self.declare_parameter("frustum_margin_px", MergeConfig.frustum_margin_px, _READ_ONLY).value
+        hand_px = self.declare_parameter("hand_occlusion_px", MergeConfig.hand_occlusion_px, _READ_ONLY).value
+        if missing_views < 1 or revive < 1:
+            raise MapGateError(
+                f"missing_views and revive_views must be at least 1, not {missing_views} and {revive}."
+            )
+        if not (math.isfinite(missing_min) and missing_min >= 0):
+            raise MapGateError(f"missing_min_s must be finite and at least 0, not {missing_min}.")
+        if not (math.isfinite(farthest) and 0 < nearest <= farthest):
+            raise MapGateError(
+                "min_clear_range_m must be above 0 and at most max_clear_range_m, which must be finite, "
+                f"not {nearest} and {farthest}."
+            )
+        if border < 0 or hand_px < 0:
+            raise MapGateError(
+                f"frustum_margin_px and hand_occlusion_px must be at least 0, not {border} and {hand_px}."
+            )
         if not hands or not all(hand.strip() for hand in hands):
             raise MapGateError(f"gripper_frames must name at least one frame, and no blank one, not {list(hands)}.")
         if not period > 0 or confirm < 1:
@@ -436,6 +468,13 @@ class DatabaseNode(Node):
             other_label_similarity=float(other),
             slab_thickness=float(thickness),
             recent_views=int(recent),
+            missing_views=int(missing_views),
+            missing_min_s=float(missing_min),
+            revive_views=int(revive),
+            min_clear_range_m=float(nearest),
+            max_clear_range_m=float(farthest),
+            frustum_margin_px=int(border),
+            hand_occlusion_px=int(hand_px),
             anchor_labels=tuple(anchors),
             ignore_labels=tuple(ignored),
         )
@@ -452,10 +491,11 @@ class DatabaseNode(Node):
         """Merge a checked array's detections, in the map frame at the array's stamp.
 
         The grippers' positions at that stamp go with them, so that a held object's
-        track takes the detections of it in the hand.
+        track takes the detections of it in the hand, and so does where the camera
+        looked, so that an object no longer at its place turns missing. An array with
+        no detections is merged too: it shows that nothing the detector looks for is
+        in view.
         """
-        if not message.detections:
-            return
         header = message.header
         stamp = rclpy.time.Time.from_msg(header.stamp)
         found = self._frames.lookup(self._map_frame, header.frame_id, stamp)
@@ -467,7 +507,11 @@ class DatabaseNode(Node):
                 throttle_duration_sec=_REJECTED_LOG_PERIOD_S,
             )
             return
-        self._memory.add(map_detections(message, found), hand_positions=self._hand_positions(stamp))
+        self._memory.add(
+            map_detections(message, found),
+            view=camera_view(message, found),
+            hand_positions=self._hand_positions(stamp),
+        )
 
     def _hand_positions(self, stamp: rclpy.time.Time) -> dict[str, tuple[float, float, float]]:
         """Where each gripper frame is in the map at *stamp*: the gripper_frames and every held object's.
@@ -565,7 +609,11 @@ class DatabaseNode(Node):
         ).fetchone()
         self._map_frame = row["frame_id"]
         self._object_models = dict(vector_tables(self.conn, OBJECT).lengths)
-        self._observations = ObservationSlot(self._object_models, self._map_frame)
+        age = self.declare_parameter("max_array_age_s", MAX_ARRAY_AGE_S, _READ_ONLY).value
+        if not (math.isfinite(age) and age > 0):
+            raise MapGateError(f"max_array_age_s must be finite and above 0, not {age}.")
+        self._max_array_age_s = float(age)
+        self._observations = ObservationSlot(self._object_models, self._map_frame, max_age_s=self._max_array_age_s)
         self._frames = FrameSource(self.get_clock())
         self.create_subscription(
             ObjectDetectionArray, objects_topic, self._on_objects, _OBSERVATION_QOS
@@ -707,7 +755,11 @@ class DatabaseNode(Node):
         now = self._memory_now()
         self._check_map(request.map_id)
         check_observation(
-            request.objects, models=self._object_models, map_frame=self._map_frame, now=now
+            request.objects,
+            models=self._object_models,
+            map_frame=self._map_frame,
+            now=now,
+            max_age_s=self._max_array_age_s,
         )
         response.results = localize(request.objects, map_frame=self._map_frame, frames=self._frames)
 

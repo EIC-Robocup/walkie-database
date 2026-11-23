@@ -5,7 +5,18 @@ import math
 
 import numpy as np
 import pytest
-from memory_helpers import MAP, STREAM, block_of_points, cloud, cloud_fields, detection, header_at, jpeg_bytes, observation
+from memory_helpers import (
+    MAP,
+    STREAM,
+    block_of_points,
+    camera_transform,
+    cloud,
+    cloud_fields,
+    detection,
+    header_at,
+    jpeg_bytes,
+    observation,
+)
 from sensor_msgs.msg import CompressedImage, PointField
 
 from walkie_database.errors import Rejected
@@ -15,6 +26,7 @@ from walkie_database.ros.vision_input import (
     MAX_CROP_SIDE,
     MIN_CLOUD_POINTS,
     ObservationSlot,
+    camera_view,
     check_observation,
     jpeg_size,
 )
@@ -330,10 +342,20 @@ def test_colour_shares_must_be_twelve_shares_of_one(shares, match):
 
 
 def test_an_array_at_the_age_limit_passes_and_past_it_is_stale():
-    check(observation(NOW - 1.0))
-    error = refused(observation(NOW - 1.001))
+    check(observation(NOW - 2.0))
+    error = refused(observation(NOW - 2.001))
     assert error.code == "STALE"
     assert "old" in str(error)
+
+
+def test_the_age_limit_can_be_set():
+    msg = observation(NOW - 0.6)
+    with pytest.raises(Rejected, match="over the 0.5 s limit") as caught:
+        check_observation(msg, models=MODELS, map_frame=MAP, now=NOW, max_age_s=0.5)
+    assert caught.value.code == "STALE"
+    check_observation(msg, models=MODELS, map_frame=MAP, now=NOW, max_age_s=0.7)
+    kept = ObservationSlot(MODELS, MAP, max_age_s=0.5)
+    assert "old" in kept.receive(msg, NOW)
 
 
 def test_an_array_from_just_ahead_of_the_clock_passes_and_further_is_stale():
@@ -379,3 +401,36 @@ def test_an_array_before_the_first_clock_sample_is_refused():
     assert "clock" in kept.receive(observation(NOW), None)
     assert kept.latest is None
     assert (kept.received, kept.rejected) == (1, 1)
+
+
+# Where the camera looked ---------------------------------------------------------
+
+
+def test_the_camera_view_holds_the_pose_the_intrinsics_the_classes_and_each_detections_box():
+    msg = observation(NOW, [block_of_points((0.1, 0.2, 1.0)), None], classes=("cup", "bottle"))
+    msg.camera_info.k = [510.0, 0.0, 321.0, 0.0, 505.0, 241.0, 0.0, 0.0, 1.0]
+    msg.detections[0].bbox.center.position.x, msg.detections[0].bbox.center.position.y = 370.0, 340.0
+
+    view = camera_view(msg, camera_transform(NOW, (1.0, 2.0, 0.5), (0.0, 0.0, 0.6, 0.8)))
+
+    assert view.stamp == NOW
+    assert view.position == (1.0, 2.0, 0.5)
+    assert view.rotation == pytest.approx((0.0, 0.0, 0.6, 0.8))
+    assert (view.width, view.height, view.fx, view.fy, view.cx, view.cy) == (640, 480, 510.0, 505.0, 321.0, 241.0)
+    assert view.classes == frozenset({"cup", "bottle"})
+    with_points, without = view.detections
+    # The bbox is 10 by 20 pixels. The nearest of the block's points is 0.02 m in front of its middle.
+    assert (with_points.u_min, with_points.v_min, with_points.u_max, with_points.v_max) == (365.0, 330.0, 375.0, 350.0)
+    assert with_points.min_z == pytest.approx(0.98, abs=1e-6)
+    # A detection with no points has no depth, so it counts as in front of everything it covers.
+    assert (without.u_min, without.v_min, without.u_max, without.v_max, without.min_z) == (-5.0, -10.0, 5.0, 10.0, 0.0)
+
+
+def test_a_point_seen_through_the_camera_view_lands_where_the_pinhole_puts_it():
+    msg = observation(NOW, [])
+    # Turned a quarter round the map's z: the optical frame's z points along the map's x.
+    view = camera_view(msg, camera_transform(NOW, (1.0, 2.0, 0.5), (0.5, -0.5, 0.5, -0.5)))
+    in_camera = view.to_camera([(3.0, 1.8, 0.4)])
+    assert in_camera[0] == pytest.approx((0.2, 0.1, 2.0))
+    us, vs = view.pixels(in_camera)
+    assert (us[0], vs[0]) == pytest.approx((370.0, 265.0))
