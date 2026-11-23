@@ -84,9 +84,9 @@ them by meaning, by position and by words.
     objects with top surfaces and `on` relations, and publishes them as markers
     ([Object Memory](object-memory.md)). It localizes observations, answers the
     object reads and the task's log from the stored rows, and publishes the seeded
-    snapshot ([The object contract](#the-object-contract)). The five object writes
-    still answer `NOT_READY`. The collision boxes and the update stream are the
-    plan.
+    snapshot ([The object contract](#the-object-contract)). Of the object writes,
+    `set_object_state` is served and the other four still answer `NOT_READY`. The
+    collision boxes and the update stream are the plan.
 
 ```mermaid
 flowchart LR
@@ -463,12 +463,12 @@ first.
 
 ### The object contract
 
-!!! warning "Reads served, writes not yet"
+!!! warning "Reads served, most writes not yet"
     These types are built and frozen. In memory mode, the node serves every read,
-    `remember_event`, `get_store_status` and the seeded snapshot from the stored
-    rows: the seed's anchors and the objects that the
-    [object memory](object-memory.md) has merged and saved. The five object writes
-    answer `NOT_READY` and keep nothing. With `memory_enabled` false, every endpoint below except
+    `remember_event`, `set_object_state`, `get_store_status` and the seeded snapshot
+    from the stored rows: the seed's anchors and the objects that the
+    [object memory](object-memory.md) has merged and saved. The other four object
+    writes answer `NOT_READY` and keep nothing. With `memory_enabled` false, every endpoint below except
     `get_store_status` answers `NOT_READY`, and there is no snapshot.
 
 | Endpoint under `/walkie_database/` | Type                                                      | What it does                                                       |
@@ -721,9 +721,12 @@ erDiagram
 
 Migration 0004 adds these columns to `object`. The object memory writes `layer`,
 `last_verified`, `geometry_valid`, `geometry_stamp`, `depth_seen`,
-`best_view_quality`, `viewpoints`, `revision` and `merged_into`. It sets a stored
-object `present` with `p_exist` at least 0.9, and no code sets any other state yet,
-so the rest keep their defaults. A query computes the belief from `p_exist` and `last_verified` when it
+`best_view_quality`, `viewpoints`, `revision`, `merged_into`, `state`, `p_exist` and
+`gripper_frame`. A stored object is `present` with `p_exist` at least 0.9, `held`
+with `p_exist` at least 0.9 and its hand in `gripper_frame`, or `missing` with
+`p_exist` 0.1. `set_object_state` makes an object `held`, `missing` or
+`handed_over`, and clear views of an object's empty place make it `missing`
+([Missing from view](object-memory.md#missing-from-view)). A query computes the belief from `p_exist` and `last_verified` when it
 reads, and stores nothing ([Object queries](#object-queries)).
 
 | Column                                | Default     | What it is                                                                  |

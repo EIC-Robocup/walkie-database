@@ -202,7 +202,9 @@ lie where the last views put them, 0.15 to 0.20 m from the truth for five object
 that the camera saw until late in the drive. The score's 0.15 m radius then finds 5
 of 12 objects, at 1.2 tracks each, and 4 right `on` relations. The relations
 themselves are the same as with `recent_views=0`, except that the mug on the coffee
-table lies 1 cm outside its outline and gets none.
+table lies 1 cm outside its outline and gets none. Nothing in the scene moves, and no
+object turns missing: `missing` and `flipped_missing` are 0
+([Missing from view](../architecture/object-memory.md#missing-from-view)).
 
 Without `--seed` and with `--set recent_views=0`, the furniture splits into 1.22
 anchors each and 7 of the 8 `on` relations are right, with none wrong. With the

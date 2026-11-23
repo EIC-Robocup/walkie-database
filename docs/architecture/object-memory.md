@@ -430,6 +430,9 @@ All are read-only, and read once at start in memory mode.
 | `max_clear_range_m` | 2.20 | Metres. A box centre farther away is not in clear view. Finite |
 | `frustum_margin_px` | 40 | Pixels. A box centre that lands this close to the image border is not in clear view. At least 0 |
 | `hand_occlusion_px` | 80 | Pixels. A gripper that lands this close to a box centre, and is not 0.15 m or more behind it, hides it. At least 0 |
+| `max_camera_speed_mps` | 0.02 | Metres per second. An array taken while the camera moved faster since the array before has no clear view. Finite and at least 0 |
+| `max_camera_turn_radps` | 0.05 | Radians per second. The same for the camera's turn. Finite and at least 0 |
+| `seen_from_radius_m` | 0.3 | Metres. Only a camera this close to the camera of one of an object's recent detections has a clear view of it. Finite and at least 0 |
 
 A value out of range stops the start. The other constants, such as the voxel size,
 the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
@@ -437,7 +440,8 @@ the thresholds and the DBSCAN settings, are fields of `MergeConfig` in
 `spot_views`, `move_gap_s` and `settle_s`, and `held_timeout_s` and `hand_absorb_radius_m`.
 The replay tool can override every field.
 `MergeConfig` refuses a negative or non-finite `move_gap_s` or `settle_s`, either of
-which could turn forgetting off without a word. 0 is allowed for both: a
+which could turn forgetting off without a word, and the same for `missing_min_s`,
+`held_timeout_s` and the three camera limits above. 0 is allowed for all: a
 `move_gap_s` of 0 never sees a move, and a `settle_s` of 0 forgets the place left at
 the upkeep that sees the move.
 
@@ -492,6 +496,15 @@ Every array, with or without detections, also tells where the camera looked: its
 for. A confirmed `present` movable object that none of the array's detections joined
 counts a clear view of its empty place when all of these hold:
 
+- the camera stood still since the array before: it moved at most
+  `max_camera_speed_mps` (0.02 m/s) and turned at most `max_camera_turn_radps`
+  (0.05 rad/s), measured from that array when it is at most 1 s older. The first
+  array after a longer gap has no clear view;
+- the camera stands within `seen_from_radius_m` (0.3 m) of the camera of one of the
+  object's recent detections (`recent_views`). An object loaded from the store and
+  not seen since has no recent detections, and any camera will do;
+- no detection of a label the object answers to has its centre within
+  `match_distance` (0.1 m) of the object's box, even one that joined another object;
 - its label is in the array's `classes`;
 - its box centre lies `min_clear_range_m` to `max_clear_range_m` (0.4 to 2.2 m) in
   front of the camera, and lands at least `frustum_margin_px` (40 px) inside the image;
@@ -510,6 +523,15 @@ keeps its box and points, so detections at its place still join it. Once detecti
 of `revive_views` (2) arrays with distinct stamps have joined it, it is `present`
 again (cause `seen_again`). On an equal match a present object takes a detection
 before a missing one.
+
+The first three rules come from replaying `chula-drive-01`, where nothing moves.
+Without them, 8 of its 23 stored objects turned missing. In the simulation the
+detector found 99% of the objects in clear view while the camera stood still, about
+half while it moved at 0.02 to 0.2 m/s, and none faster. Standing still, it still
+never found a flat plate from 1.8 m away, nor a chips bag, which it had called a cup
+or a bottle, from 0.5 m beside where it had. And one bottle's detections joined a
+duplicate track of it 0.13 m away. With the rules, no object turns missing on that
+drive, and no object reaches more than 2 of the 5 clear views.
 
 ### RViz and Foxglove
 
@@ -573,7 +595,15 @@ explains the output.
 - **Only a clear view finds an object gone.** An object that someone else takes away
   stays `present` until the camera has looked at its place clearly enough
   ([Missing from view](#missing-from-view)), and an object the robot never looks at
-  again never turns missing. `report_sighting` still answers `NOT_READY`.
+  again never turns missing. The robot must stand still, within 0.3 m of where it
+  last saw the object, for at least 2 s: a robot that drives past the place, or looks
+  at it from elsewhere, never finds the object gone. Localization that jumps while
+  the robot stands still also stops the count for that array. `report_sighting`
+  still answers `NOT_READY`.
+- **A twin at the place keeps an object present.** A detection of the same label
+  within `match_distance` of the object's box blocks the clear view, so an object
+  moved by about its own width, whose detections then start or join another track,
+  stays `present` beside it.
 - **Furniture in front of an object hides it.** A table's detection or box that covers
   an object on it and reaches nearer the camera blocks every clear view of that
   object, so an object taken off a table seen from the front may stay `present`. The
