@@ -29,6 +29,8 @@ from walkie_database.geometry import rotate
 from walkie_database.ros.vision_input import cloud_points
 
 LOOKUP_TIMEOUT = Duration(seconds=0.05)
+# tf2 polls only for a timeout above 0, so a lookup with this one never waits.
+NO_WAIT = Duration()
 # Any jump back of the clock, however small, means that the sim restarted. Old
 # transforms must not answer for the same times in the new run, and a run that
 # restarts early repeats times less than a second apart. tf2_ros's Python Buffer
@@ -58,8 +60,19 @@ class FrameSource:
         A time past the newest transform is not answered with the newest one.
         Between two transforms, TF interpolates.
         """
+        return self._lookup(target_frame, source_frame, time, LOOKUP_TIMEOUT)
+
+    def lookup_nowait(self, target_frame: str, source_frame: str, time: Time) -> TransformStamped | None:
+        """The transform at exactly this time if the buffer already holds it, or None at once.
+
+        For frames that may never be published, such as a gripper's on a robot
+        without arms: a wait for each of them would hold up the node's only executor.
+        """
+        return self._lookup(target_frame, source_frame, time, NO_WAIT)
+
+    def _lookup(self, target_frame: str, source_frame: str, time: Time, timeout: Duration) -> TransformStamped | None:
         try:
-            found = self.buffer.lookup_transform(target_frame, source_frame, time, LOOKUP_TIMEOUT)
+            found = self.buffer.lookup_transform(target_frame, source_frame, time, timeout)
         except TransformException:
             return None
         return found if _is_finite(found) else None

@@ -153,6 +153,29 @@ def test_a_missing_transform_answers_within_the_timeout(node):
     assert response.results[0].status.code == TF_UNAVAILABLE
 
 
+def test_a_lookup_that_does_not_wait_asks_the_buffer_once_and_answers_only_the_exact_stamp(node, monkeypatch):
+    hand = "openarm_right_hand_tcp"
+    now = wall_now(node)
+    then, after = (RclTime.from_msg(to_time(seconds)) for seconds in (now - 0.1, now))
+    teach(node, camera_transform(now - 0.1, (1.0, 2.0, 0.5), child=hand))
+    buffer = node._frames.buffer
+    poll = buffer.can_transform_core
+    polls = []
+
+    def counted(*args):
+        polls.append(args)
+        return poll(*args)
+
+    monkeypatch.setattr(buffer, "can_transform_core", counted)
+
+    found = node._frames.lookup_nowait(MAP, hand, then)
+    assert (found.transform.translation.x, found.transform.translation.z) == (1.0, 0.5)
+    polls.clear()
+    assert node._frames.lookup_nowait(MAP, "openarm_left_hand_tcp", then) is None
+    assert node._frames.lookup_nowait(MAP, hand, after) is None  # past the newest
+    assert len(polls) == 2
+
+
 def test_the_rotation_of_the_camera_applies_to_the_centroid(node):
     now = wall_now(node)
     half = math.sqrt(0.5)
