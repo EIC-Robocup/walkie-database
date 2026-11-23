@@ -74,13 +74,17 @@ States (``Track.state``)
 Missing from view (``ObjectMemory.add`` with a :class:`CameraView`)
     An array also tells where the camera looked. A confirmed present movable track
     with a box that none of the array's detections joined counts a clear view when
-    the detector was asked for its label, its box centre lies between
-    ``min_clear_range_m`` and ``max_clear_range_m`` in front of the camera and
-    projects at least ``frustum_margin_px`` inside the image, and nothing hides it:
-    no detection whose 2D box covers that pixel and whose nearest point is nearer,
-    no other present track whose projected box covers it and whose centre is
-    nearer, and no gripper that projects within ``hand_occlusion_px`` of it and is
-    not well behind it. After ``missing_views`` clear views over at least
+    the camera stood still since the array before (``max_camera_speed_mps``,
+    ``max_camera_turn_radps``; the detector misses most objects in an image taken
+    on the move) and stands near the camera of one of the track's recent detections
+    (``seen_from_radius_m``), no detection of a label it answers to lies within
+    ``match_distance`` of its box, the detector was asked for its label, its box
+    centre lies between ``min_clear_range_m`` and ``max_clear_range_m`` in front of
+    the camera and projects at least ``frustum_margin_px`` inside the image, and
+    nothing hides it: no detection whose 2D box covers that pixel and whose nearest
+    point is nearer, no other present track whose projected box covers it and whose
+    centre is nearer, and no gripper that projects within ``hand_occlusion_px`` of
+    it and is not well behind it. After ``missing_views`` clear views over at least
     ``missing_min_s`` it turns missing and keeps its cloud and box, so it still
     matches. A detection that joins it starts the count again, and
     ``revive_views`` arrays that show a missing track make it present again.
@@ -117,6 +121,9 @@ MISSING_P_EXIST = 0.1
 # when it is this much nearer. A gripper hides it unless it is this much farther.
 NEARER_BY_M = 0.05
 HAND_BEHIND_BY_M = 0.15
+# Seconds. The camera's motion at an array is measured from the array before, when
+# that one is at most this much older. An array without one counts no clear view.
+MOTION_WINDOW_S = 1.0
 # Metres. A point this close to the camera's image plane, or behind it, has no pixel.
 _MIN_DEPTH = 1e-6
 
@@ -264,6 +271,18 @@ class MergeConfig:
     # Pixels. A box centre this close to the projection of a gripper in front of it is
     # hidden by the robot's own arm.
     hand_occlusion_px: int = 80
+    # Metres and radians per second. A view is clear only when the camera moved and
+    # turned no faster than this since the array before (MOTION_WINDOW_S). On
+    # chula-drive-01 the detector found 99% of the objects in view while the camera
+    # stood still, about half while it moved 0.02 to 0.2 m/s, and none faster.
+    max_camera_speed_mps: float = 0.02
+    max_camera_turn_radps: float = 0.05
+    # Metres. A view of a track is clear only from a camera this close to the camera
+    # of one of its recent detections (recent_views); any camera, when none of them
+    # has one. The detector finds an object from some places and not from others:
+    # on chula-drive-01 it never found a flat plate from 1.8 m away, nor a chips bag,
+    # which it named a cup or a bottle, from 0.5 m beside where it had.
+    seen_from_radius_m: float = 0.3
     # Metres. A held track takes a movable detection whose centre lies this close to
     # its gripper, and the detection changes no geometry: the object moves with the hand.
     # It covers half a bottle's height (0.11 m), the hand's offset from the grasp
@@ -280,9 +299,10 @@ class MergeConfig:
     def __post_init__(self) -> None:
         # The replay and tests set them without the node's checks. Out of range,
         # they would change a rule without a word: a negative or NaN move_gap_s sees no
-        # move, a NaN settle_s never forgets the place left, and a NaN held_timeout_s
-        # never times out.
-        for name in ("move_gap_s", "settle_s", "missing_min_s", "held_timeout_s"):
+        # move, a NaN settle_s never forgets the place left, a NaN held_timeout_s
+        # never times out, and a NaN camera limit never counts a clear view.
+        for name in ("move_gap_s", "settle_s", "missing_min_s", "held_timeout_s",
+                     "max_camera_speed_mps", "max_camera_turn_radps", "seen_from_radius_m"):
             value = getattr(self, name)
             if not (math.isfinite(value) and value >= 0):
                 raise ValueError(f"{name} must be finite and at least 0, not {value}.")
@@ -729,6 +749,7 @@ class ObjectMemory:
         self.config = config or MergeConfig()
         self.tracks: list[Track] = list(tracks)
         self._next_key = max((t.key for t in self.tracks), default=0) + 1
+        self._last_view: CameraView | None = None  # the newest view, to measure the camera's motion
 
     # Matching ----------------------------------------------------------------
 
@@ -752,12 +773,14 @@ class ObjectMemory:
         """
         hands = self._hands(hand_positions)
         joined = []
+        shown = []  # each kept detection's label and centre
         for detection in detections:
             if detection.label in self.config.ignore_labels:
                 continue
             points = voxel_downsample(np.asarray(detection.points, dtype=np.float64), self.config.voxel_size)
             if len(points) == 0:
                 continue
+            shown.append((detection.label, points.mean(axis=0)))
             holder = self._holder(detection, points, hands)
             if holder is not None:
                 self._count_in_hand(holder, detection)
@@ -772,7 +795,7 @@ class ObjectMemory:
             joined.append(track)
         if view is not None:
             grippers = list((hand_positions or {}).values())
-            self._observe_view(view, {track.key for track in joined}, grippers)
+            self._observe_view(view, {track.key for track in joined}, shown, grippers)
         return joined
 
     def _hands(self, hand_positions: Mapping[str, Sequence[float]] | None) -> list[tuple[Track, np.ndarray]]:
@@ -967,23 +990,39 @@ class ObjectMemory:
             track.state_changes.append(StateChange(MISSING, PRESENT, stamp, "seen_again"))
             track.dirty = True
 
-    def _observe_view(self, view: CameraView, joined: set[int], grippers: Sequence[Sequence[float]]) -> None:
+    def _observe_view(
+        self,
+        view: CameraView,
+        joined: set[int],
+        shown: Sequence[tuple[str, np.ndarray]],
+        grippers: Sequence[Sequence[float]],
+    ) -> None:
         """Count a clear view of each present track the array should have shown, and turn missing the long unseen.
 
-        A track counts when it is confirmed, movable, not seeded, present and boxed;
-        no detection of the array joined it (*joined* holds the keys of those that
-        did); the detector was asked for its label; its box centre lies
-        min_clear_range_m to max_clear_range_m in front of the camera and projects at
-        least frustum_margin_px inside the image; and nothing nearer hides it
+        No track counts unless the camera stood still since the array before
+        (:meth:`_still`). A track counts when it is confirmed, movable, not seeded,
+        present and boxed; no detection of the array joined it (*joined* holds the
+        keys of those that did) or shows it at its place (:meth:`_shown_at`; *shown*
+        holds each detection's label and centre); the detector was asked for its
+        label; the camera stands near where it was recently seen from
+        (:meth:`_seen_from`); its box centre lies min_clear_range_m to
+        max_clear_range_m in front of the camera and projects at least
+        frustum_margin_px inside the image; and nothing nearer hides it
         (:meth:`_hidden`). *grippers* are the grippers' positions in the map. After
         missing_views such views, the last at least missing_min_s after the first,
         the track turns missing. It keeps its cloud and box, so it still matches.
         """
         config = self.config
+        last = self._last_view
+        if last is None or view.stamp > last.stamp:
+            self._last_view = view
+        if not self._still(last, view):
+            return
         candidates = [
             track for track in self.tracks
             if track.state == PRESENT and track.layer == MOVABLE and not track.fixed and track.box is not None
             and track.key not in joined and track.label in view.classes and track.confirmed(config)
+            and not self._shown_at(track, shown) and self._seen_from(track, view.position)
         ]
         if not candidates:
             return
@@ -1010,6 +1049,48 @@ class ObjectMemory:
                 track.miss_views, track.first_miss_stamp = 0, None
                 track.state_changes.append(StateChange(PRESENT, MISSING, view.stamp, "not_seen_in_view"))
                 track.dirty = True
+
+    def _still(self, last: CameraView | None, view: CameraView) -> bool:
+        """Whether the camera moved and turned slowly enough from *last*, the view before, to *view*.
+
+        The speed is at most max_camera_speed_mps and the turn rate at most
+        max_camera_turn_radps, both averaged from *last*, which must be older than
+        *view* by at most MOTION_WINDOW_S. Without such a view the motion is not known.
+        """
+        if last is None or not 0 < view.stamp - last.stamp <= MOTION_WINDOW_S:
+            return False
+        elapsed = view.stamp - last.stamp
+        moved = math.dist(view.position, last.position)
+        # Two unit quaternions that differ by an angle t lie 2 sin(t / 4) apart, or
+        # that far from each other's negative. Unlike an arccos of their dot
+        # product, this is exactly 0 for the same rotation.
+        a, b = np.asarray(last.rotation, dtype=np.float64), np.asarray(view.rotation, dtype=np.float64)
+        turned = 4 * math.asin(min(1.0, float(min(np.linalg.norm(a - b), np.linalg.norm(a + b))) / 2))
+        config = self.config
+        return moved <= config.max_camera_speed_mps * elapsed and turned <= config.max_camera_turn_radps * elapsed
+
+    def _shown_at(self, track: Track, shown: Sequence[tuple[str, np.ndarray]]) -> bool:
+        """Whether a detection that *track* answers to has its centre within match_distance of its box.
+
+        Such a detection shows the object at its place, also when it joined another
+        track: a duplicate of it, or a neighbour that matched it better.
+        """
+        return any(
+            _is_called(track, label) and bool(track.box.contains(center[None, :], self.config.match_distance)[0])
+            for label, center in shown
+        )
+
+    def _seen_from(self, track: Track, camera: Sequence[float]) -> bool:
+        """Whether *camera* stands within seen_from_radius_m of the camera of one of *track*'s recent detections.
+
+        A track none of whose recent detections has a camera, as one loaded from the
+        store and not seen since, is seen from anywhere.
+        """
+        cameras = [view.camera for view in track.recent if view.camera is not None]
+        if not cameras:
+            return True
+        distances = np.linalg.norm(np.asarray(cameras) - np.asarray(camera, dtype=np.float64), axis=1)
+        return bool(distances.min() <= self.config.seen_from_radius_m)
 
     def _screens(self, view: CameraView) -> list[tuple[Track, float, ImageBox]]:
         """Each present boxed track in front of the camera, with the depth of its box centre and its box's image.

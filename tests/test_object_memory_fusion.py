@@ -411,8 +411,9 @@ def test_a_moved_object_forgets_the_place_it_left():
 
 
 @pytest.mark.parametrize("value", [-1.0, math.nan, math.inf])
-@pytest.mark.parametrize("name", ["move_gap_s", "settle_s", "missing_min_s", "held_timeout_s"])
-def test_a_negative_or_non_finite_time_rule_is_refused(name, value):
+@pytest.mark.parametrize("name", ["move_gap_s", "settle_s", "missing_min_s", "held_timeout_s",
+                                  "max_camera_speed_mps", "max_camera_turn_radps", "seen_from_radius_m"])
+def test_a_negative_or_non_finite_time_rule_or_camera_limit_is_refused(name, value):
     with pytest.raises(ValueError, match=f"{name} must be finite and at least 0"):
         MergeConfig(**{name: value})
 
@@ -2354,7 +2355,9 @@ def test_the_bottle_in_the_hand_starts_no_ghost_and_keeps_its_box_while_the_arm_
 FORWARD = unit(np.subtract(HERE, CAMERA))
 RIGHT = unit(np.cross(FORWARD, (0.0, 0.0, 1.0)))  # the camera's right, when it looks at HERE
 RANGE = math.dist(CAMERA, HERE)  # 1.87 m: how far in front of CAMERA the bottle at HERE stands
-EVERY_HALF_SECOND = [10.0 + 0.5 * i for i in range(6)]  # six arrays over 2.5 s
+# Six arrays over 2.5 s. The first only tells that the camera stands still, and the
+# other five count.
+EVERY_HALF_SECOND = [10.0 + 0.5 * i for i in range(6)]
 
 
 def look_at(camera, target) -> tuple[float, float, float, float]:
@@ -2397,7 +2400,8 @@ def cup_at(object_id, center) -> Track:
 def test_a_bottle_no_longer_there_turns_missing_after_missing_views_clear_views_over_missing_min_s():
     bottle_seen = bottle_track(3)
     memory = ObjectMemory(tracks=[bottle_seen])
-    unseen(memory, [10.0, 10.5, 11.0, 11.5])
+    # The array at 9.5 counts nothing: no array before it tells that the camera stood still.
+    unseen(memory, [9.5, 10.0, 10.5, 11.0, 11.5])
     assert bottle_seen.state == PRESENT and bottle_seen.state_changes == [] and not bottle_seen.dirty
     unseen(memory, [12.0])
     assert (bottle_seen.state, bottle_seen.p_exist, bottle_seen.dirty) == (MISSING, 0.1, True)
@@ -2409,6 +2413,7 @@ def test_a_bottle_no_longer_there_turns_missing_after_missing_views_clear_views_
 @pytest.mark.parametrize("stamps", [
     pytest.param([10.0, 11.0, 12.0, 13.0], id="four arrays over 3 s"),
     pytest.param([10.0, 10.4, 10.8, 11.2, 11.6, 11.9], id="six arrays over 1.9 s"),
+    pytest.param([10.0, 10.5, 11.0, 11.5, 12.0], id="five arrays over 2 s, the first with none before"),
 ])
 def test_fewer_than_missing_views_or_less_than_missing_min_s_leaves_it_present(stamps):
     bottle_seen = bottle_track(3)
@@ -2464,6 +2469,60 @@ def test_only_a_clear_view_of_its_place_counts(case):
     assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
 
 
+@pytest.mark.parametrize(("speed", "turn", "turns_missing"), [
+    pytest.param(0.0, 0.0, True, id="standing still"),
+    pytest.param(0.015, 0.0, True, id="creeping at 0.015 m/s"),
+    pytest.param(0.1, 0.0, False, id="driving at 0.1 m/s"),
+    pytest.param(0.0, 0.04, True, id="turning at 0.04 rad/s"),
+    pytest.param(0.0, 0.1, False, id="turning at 0.1 rad/s"),
+])
+def test_only_a_view_from_a_camera_that_stood_still_since_the_array_before_counts(speed, turn, turns_missing):
+    """In simulation the detector misses most objects in an image taken on the move."""
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    for stamp in EVERY_HALF_SECOND:
+        elapsed = stamp - EVERY_HALF_SECOND[0]
+        # Towards the bottle, or turning left of it about the vertical: it stays in clear view.
+        camera = tuple(np.asarray(CAMERA) + speed * elapsed * FORWARD)
+        at = np.asarray(camera) + Rotation.from_rotvec((0.0, 0.0, turn * elapsed)).apply(np.subtract(HERE, camera))
+        unseen(memory, [stamp], camera=camera, at=tuple(at))
+    assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
+
+
+@pytest.mark.parametrize(("gap", "turns_missing"), [(1.0, True), (1.5, False)])
+def test_an_array_more_than_motion_window_s_after_the_one_before_counts_nothing(gap, turns_missing):
+    bottle_seen = bottle_track(3)
+    memory = ObjectMemory(tracks=[bottle_seen])
+    unseen(memory, [10.0 + gap * i for i in range(6)])
+    assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
+
+
+@pytest.mark.parametrize(("aside", "turns_missing"), [(0.2, True), (0.45, False)])
+def test_only_a_camera_near_one_that_recently_saw_it_has_a_clear_view(aside, turns_missing):
+    """The detector finds an object from some places and not from others."""
+    memory = ObjectMemory()
+    stamp = watch(memory, [HERE] * 3)  # from CAMERA
+    memory.maintain(now=stamp)
+    [bottle_seen] = memory.tracks
+    unseen(memory, [stamp + 0.5 * i for i in range(6)], camera=tuple(np.asarray(CAMERA) + aside * RIGHT))
+    assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
+
+
+@pytest.mark.parametrize(("apart", "turns_missing"), [(0.12, False), (0.3, True)])
+def test_a_detection_of_its_label_at_its_place_counts_no_clear_view_though_it_joins_another_track(
+    apart, turns_missing
+):
+    """A duplicate track of the bottle, or a neighbour that matched it better, took the detections."""
+    bottle_seen = bottle_track(3)
+    beside = tuple(np.asarray(HERE) + apart * RIGHT)
+    other = bottle_track(4, center=beside)
+    memory = ObjectMemory(tracks=[bottle_seen, other])
+    for stamp in EVERY_HALF_SECOND:
+        detection = seen(bottle(beside, seed=int(stamp * 10)), label="bottle", stamp=stamp, camera=CAMERA)
+        assert memory.add([detection], view=looking(stamp)) == [other]
+    assert bottle_seen.state == (MISSING if turns_missing else PRESENT)
+
+
 def test_a_held_an_unconfirmed_or_an_anchor_track_never_turns_missing_from_view():
     held = bottle_track(3)
     fresh = bottle_track(4, n_detections=1, center=(HERE[0], HERE[1] + 0.3, HERE[2]))
@@ -2479,7 +2538,7 @@ def test_a_held_an_unconfirmed_or_an_anchor_track_never_turns_missing_from_view(
 def test_a_missing_bottle_seen_again_in_revive_views_arrays_is_present_again_but_not_after_one():
     bottle_seen = bottle_track(3)
     memory = ObjectMemory(tracks=[bottle_seen])
-    unseen(memory, [10.0, 10.5, 11.0, 11.5, 12.0])
+    unseen(memory, [9.5, 10.0, 10.5, 11.0, 11.5, 12.0])
     assert bottle_seen.state == MISSING
     # Two detections in one array are one sighting.
     memory.add([seen(bottle(HERE, seed=60), label="bottle", stamp=13.0, camera=CAMERA),

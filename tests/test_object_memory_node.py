@@ -437,6 +437,9 @@ def test_an_empty_array_with_no_transform_is_counted(node):
     ({"max_clear_range_m": float("inf")}, "min_clear_range_m must be above 0"),
     ({"frustum_margin_px": -1}, "frustum_margin_px and hand_occlusion_px must be at least 0"),
     ({"hand_occlusion_px": -1}, "frustum_margin_px and hand_occlusion_px must be at least 0"),
+    ({"max_camera_speed_mps": -0.1}, "seen_from_radius_m must be finite and at least 0"),
+    ({"max_camera_turn_radps": float("inf")}, "seen_from_radius_m must be finite and at least 0"),
+    ({"seen_from_radius_m": float("nan")}, "seen_from_radius_m must be finite and at least 0"),
 ])
 def test_a_missing_from_view_parameter_out_of_range_stops_the_start(ros, store, folder, parameters, match):
     with pytest.raises(MapGateError, match=match):
@@ -445,7 +448,8 @@ def test_a_missing_from_view_parameter_out_of_range_stops_the_start(ros, store, 
 
 def test_the_missing_from_view_parameters_reach_the_memory(ros, store, folder):
     values = {"missing_views": 7, "missing_min_s": 3.5, "revive_views": 3, "min_clear_range_m": 0.5,
-              "max_clear_range_m": 1.8, "frustum_margin_px": 20, "hand_occlusion_px": 60}
+              "max_clear_range_m": 1.8, "frustum_margin_px": 20, "hand_occlusion_px": 60,
+              "max_camera_speed_mps": 0.05, "max_camera_turn_radps": 0.1, "seen_from_radius_m": 0.5}
     node = memory_node(store, folder, **values)
     try:
         assert {name: getattr(node._memory.config, name) for name in values} == values

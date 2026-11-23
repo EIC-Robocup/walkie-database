@@ -73,10 +73,12 @@ checks and counts each one, and refuses an array more than ``max_array_age_s`` o
 A valid array's points go to the map frame with TF at the array's exact stamp, and
 the object memory merges them into objects (``walkie_database.object_memory.fusion``).
 An array with no detections is merged too, since it shows where the camera looked:
-an object no longer at its place turns missing after clear views of it, and comes
-back when seen again. ``missing_views``, ``missing_min_s``, ``revive_views``,
-``min_clear_range_m``, ``max_clear_range_m``, ``frustum_margin_px`` and
-``hand_occlusion_px`` tune that. An array with no transform at its stamp is
+an object no longer at its place turns missing after clear views of it, taken
+while the camera stood still near where it was seen, and comes back when seen
+again. ``missing_views``, ``missing_min_s``, ``revive_views``,
+``min_clear_range_m``, ``max_clear_range_m``, ``frustum_margin_px``,
+``hand_occlusion_px``, ``max_camera_speed_mps``, ``max_camera_turn_radps`` and
+``seen_from_radius_m`` tune that. An array with no transform at its stamp is
 counted and dropped. Every ``merge_period_s`` the memory denoises, boxes and
 deduplicates its objects, measures the anchors' top surfaces, and writes the
 confirmed objects and their ``on`` relations in one transaction
@@ -433,6 +435,9 @@ class DatabaseNode(Node):
         farthest = self.declare_parameter("max_clear_range_m", MergeConfig.max_clear_range_m, _READ_ONLY).value
         border = self.declare_parameter("frustum_margin_px", MergeConfig.frustum_margin_px, _READ_ONLY).value
         hand_px = self.declare_parameter("hand_occlusion_px", MergeConfig.hand_occlusion_px, _READ_ONLY).value
+        speed = self.declare_parameter("max_camera_speed_mps", MergeConfig.max_camera_speed_mps, _READ_ONLY).value
+        turn = self.declare_parameter("max_camera_turn_radps", MergeConfig.max_camera_turn_radps, _READ_ONLY).value
+        seen_from = self.declare_parameter("seen_from_radius_m", MergeConfig.seen_from_radius_m, _READ_ONLY).value
         if missing_views < 1 or revive < 1:
             raise MapGateError(
                 f"missing_views and revive_views must be at least 1, not {missing_views} and {revive}."
@@ -447,6 +452,11 @@ class DatabaseNode(Node):
         if border < 0 or hand_px < 0:
             raise MapGateError(
                 f"frustum_margin_px and hand_occlusion_px must be at least 0, not {border} and {hand_px}."
+            )
+        if not all(math.isfinite(limit) and limit >= 0 for limit in (speed, turn, seen_from)):
+            raise MapGateError(
+                "max_camera_speed_mps, max_camera_turn_radps and seen_from_radius_m must be finite and at least 0, "
+                f"not {speed}, {turn} and {seen_from}."
             )
         if not hands or not all(hand.strip() for hand in hands):
             raise MapGateError(f"gripper_frames must name at least one frame, and no blank one, not {list(hands)}.")
@@ -475,6 +485,9 @@ class DatabaseNode(Node):
             max_clear_range_m=float(farthest),
             frustum_margin_px=int(border),
             hand_occlusion_px=int(hand_px),
+            max_camera_speed_mps=float(speed),
+            max_camera_turn_radps=float(turn),
+            seen_from_radius_m=float(seen_from),
             anchor_labels=tuple(anchors),
             ignore_labels=tuple(ignored),
         )
