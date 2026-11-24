@@ -170,8 +170,9 @@ where it stood.
   large object keeps the sides that other viewpoints saw, so a view from behind
   still meets its cloud.
 - An object moved further than `match_distance` from its cloud still becomes a new
-  track. The old track, once confirmed, stays where it was: only an unconfirmed
-  track ages out.
+  track. The old track, once confirmed, stays `present` where it was until clear
+  views of its empty place turn it `missing`
+  ([Missing from view](/architecture/object-memory.md#missing-from-view)).
 - The recent views and a waiting move's arrival are not stored, so neither
   survives a restart. A track loaded from the store keeps its stored box until a
   new detection joins it. It forgets its stored place only once one viewpoint has

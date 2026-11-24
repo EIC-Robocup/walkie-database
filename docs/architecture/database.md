@@ -481,10 +481,10 @@ first.
 | `remember_event`, `find_events`    | `RememberEvent`, `FindEvents`                             | The task's event log ([Events through the node](#events-through-the-node)) |
 | `localize_objects`                 | `LocalizeObjects`                                         | Stateless centroids of supplied clouds, at their stamp, by the [rules on the object memory page](object-memory.md#localizeobjects). Stores nothing |
 | `get_store_status`                 | `GetStoreStatus`                                          | A read-only probe of the mode, map, schema and store. Served in both modes |
-| `set_object_state`                 | `SetObjectState`                                          | A skill's report that an object was grasped (`grasp_succeeded`), lost from the hand (`grip_lost`), put down at an unknown place (`place_succeeded` with no pose) or handed over (`hand_over_succeeded`). Idempotent by `request_id`, `CONFLICT` on a stale `expected_revision`, `INVALID` for another hand than the one holding it, `UNSUPPORTED` for other operations and a pose. The row, an `object_event` and the request commit together, then the memory, markers and snapshot follow |
-| `report_sighting`                  | `ReportSighting`                                          | `NOT_READY` until the fusion core lands. It keeps no row           |
-| `arena_reset`                      | `ArenaReset`                                              | `NOT_READY` until the fusion core lands. It never restores a file  |
-| `submit_detections`                | `SubmitDetections`                                        | `NOT_READY` until the fusion core lands. It keeps no row           |
+| `set_object_state`                 | `SetObjectState`                                          | A skill's report that an object was grasped (`grasp_succeeded`), lost from the hand (`grip_lost`), put down at an unknown place (`place_succeeded` with no pose) or handed over (`hand_over_succeeded`). Idempotent by `request_id`, `CONFLICT` on a stale `expected_revision`, `INVALID` for an anchor, a state the operation does not start from, a grasp hand not in `gripper_frames` or another hand than the one holding it, `UNSUPPORTED` for other operations and a pose. The row, an `object_event` and the request commit together, then the memory, markers and snapshot follow |
+| `report_sighting`                  | `ReportSighting`                                          | `NOT_READY` until it is built. It keeps no row                     |
+| `arena_reset`                      | `ArenaReset`                                              | `NOT_READY` until it is built. It never restores a file            |
+| `submit_detections`                | `SubmitDetections`                                        | `NOT_READY` until it is built. It keeps no row                     |
 | `describe_object`                  | `DescribeObject`                                          | `NOT_READY` while captions are disabled. It keeps no row           |
 | `objects/snapshot` (topic)         | `std_msgs/String`                                         | The seeded objects as JSON, reliable, transient local, depth 1 ([The snapshot](#the-snapshot)) |
 
@@ -725,9 +725,13 @@ Migration 0004 adds these columns to `object`. The object memory writes `layer`,
 `gripper_frame`. A stored object is `present` with `p_exist` at least 0.9, `held`
 with `p_exist` at least 0.9 and its hand in `gripper_frame`, or `missing` with
 `p_exist` 0.1. `set_object_state` makes an object `held`, `missing` or
-`handed_over`, and clear views of an object's empty place make it `missing`
-([Missing from view](object-memory.md#missing-from-view)). A query computes the belief from `p_exist` and `last_verified` when it
-reads, and stores nothing ([Object queries](#object-queries)).
+`handed_over`, and a `handed_over` object keeps its `p_exist`. A `held` object
+turns `missing` after `held_timeout_s` with no detection in its hand. Clear views
+of an object's empty place make it `missing`, and a `missing` object with a box
+turns `present` when it is seen again
+([Held, missing and handed over](object-memory.md#held-missing-and-handed-over)). A
+query computes the belief from `p_exist` and `last_verified` when it reads, and
+stores nothing ([Object queries](#object-queries)).
 
 | Column                                | Default     | What it is                                                                  |
 | ------------------------------------- | ----------- | --------------------------------------------------------------------------- |

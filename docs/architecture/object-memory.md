@@ -12,8 +12,9 @@ in, and clean the objects up from time to time.
 
 !!! warning "Not built: MoveIt"
     The node publishes markers and a cloud, but no collision boxes for MoveIt
-    ([MoveIt](#moveit)). Confirmed objects never expire: an object that is taken
-    away stays `present` ([Known limits](#known-limits)).
+    ([MoveIt](#moveit)). An object that someone else takes away stays `present`
+    until the robot has looked clearly at its empty place
+    ([Known limits](#known-limits)).
 
 To run it on the simulation, follow
 [15. Run the Object Memory on the Simulation](../setup/15-scene-graph-demo.md).
@@ -46,8 +47,12 @@ To run it on the simulation, follow
   the box around them. A moved bottle's box follows it, and a box from the current
   viewpoint is in the localization the robot moves in
   ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
-- **Confirmed objects go out as markers and a cloud**, transient local, in the map
-  frame ([ADR-0013](decisions/0013-publish-boxes-to-rviz-and-moveit.md)).
+- **A grasp or a clear view changes an object's state.** `set_object_state` makes it
+  `held`, `missing` or `handed_over`, and clear views of its empty place make a
+  present object `missing`
+  ([Held, missing and handed over](#held-missing-and-handed-over)).
+- **Confirmed present objects go out as markers and a cloud**, transient local, in
+  the map frame ([ADR-0013](decisions/0013-publish-boxes-to-rviz-and-moveit.md)).
 - **A recording replays offline** through the same code, to tune and score it
   ([ADR-0027](decisions/0027-replay-a-recording-offline.md)).
 
@@ -163,14 +168,18 @@ status first.
 ### 2. Into the map frame
 
 The node looks up the transform from the array's `header.frame_id` to the map frame
-at exactly `header.stamp`, waiting at most 50 ms, so perception does not need to know
-about maps ([ADR-0012](decisions/0012-per-detection-clouds-any-frame.md)). Between
-two transforms, TF interpolates. A stamp before the oldest or after the newest gets
-no answer, and never the nearest or the latest transform. An array with no transform
+at exactly `header.stamp`, so perception does not need to know about maps
+([ADR-0012](decisions/0012-per-detection-clouds-any-frame.md)). An array with
+detections waits at most 50 ms for it. An array with none is looked up without
+waiting, so a gap in TF does not hold up the node's only executor. Between two
+transforms, TF interpolates. A stamp before the oldest or after the newest gets no
+answer, and never the nearest or the latest transform. An array with no transform
 is dropped, counted as a TF miss, and logged at most once every 5 seconds.
 
 Each detection with points becomes a map-frame detection, with the camera's pose for
-its sighting row. A detection with no points is skipped.
+its sighting row. A detection with no points is skipped. Every array that has a
+transform, with or without detections, also tells where the camera looked
+([Missing from view](#missing-from-view)).
 
 Under `use_sim_time`, any `/clock` sample earlier than the node's time, even by a
 nanosecond, clears the buffer's dynamic transforms. So a restarted simulation cannot
@@ -198,9 +207,14 @@ voxel. Then it is scored against every track of its layer whose box is within
 
 The detection joins the track with the highest total, if that total is at least 1.1
 and the spatial part at least 0.1. Otherwise it starts a new track. On an equal
-total, a seeded anchor takes it, then a stored track: a stool's seat fits its
-seeded box and, as well, any track that a wider mask had already joined to the
-seat.
+total, a seeded anchor takes it, then a present track, then a stored one: a stool's
+seat fits its seeded box and, as well, any track that a wider mask had already
+joined to the seat.
+
+Only a `present` or `missing` track with points, or a seeded anchor with its box, is
+scored. A detection of the object in the robot's hand goes to the `held` track
+before any scoring, and a held track takes no other detection
+([Held, missing and handed over](#held-missing-and-handed-over)).
 
 **Layers.** A label in `anchor_labels` (chair, table, shelf, cabinet, sofa) makes an
 anchor, and any other label a movable object. A detection never joins a track of the
@@ -246,7 +260,9 @@ seeded anchor when it lies mostly inside its box (step 5).
 
 ### 5. Upkeep
 
-Every `merge_period_s` (2 s), the node runs one round:
+Every `merge_period_s` (2 s), the node runs one round. A `held` object that has timed
+out turns `missing` first
+([Held, missing and handed over](#held-missing-and-handed-over)). Then:
 
 1. **Denoise.** Each track that changed keeps its largest DBSCAN cluster (8 cm, at
    least 8 points). Depth images smear points along object edges, and these fall
@@ -312,10 +328,15 @@ Every `merge_period_s` (2 s), the node runs one round:
    must share a label (for anchors, the same main label), or be movable objects
    that overlap by at least 60%. An anchor track with at least 80% of its points
    in a seeded anchor's box, grown by `match_distance`, is that anchor, whatever
-   its label (`seed_containment`). The track that keeps its id is a seeded anchor,
-   then a stored track, then the one seen most. A seeded anchor keeps its own
-   label, and counts what it absorbs under that label. Two seeded anchors never
-   merge.
+   its label (`seed_containment`). Only tracks that a detection could join take
+   part: a `held` object is in the hand, wherever its cloud says. The track that
+   keeps its id is a seeded anchor, then a stored track, then a `present` one, then
+   the one seen most, so a stored object is never merged into a track the store
+   does not hold. When a `missing` object absorbs a `present` track, the arrays that
+   showed that track count toward `revive_views`, as if its detections had joined
+   the missing object ([Missing from view](#missing-from-view)). A seeded anchor
+   keeps its own label, and counts what it absorbs under that label. Two seeded
+   anchors never merge.
    The merged track is denoised, boxed and measured again at once, so the save
    that follows writes geometry measured on the merged track: its cloud, or a
    movable track's newest spot.
@@ -352,14 +373,16 @@ After each round, the confirmed tracks that changed are written in one transacti
 | ---- | ----- |
 | A merged object becomes a tombstone, `state` `merged`, pointing to the winner | `object.merged_into` |
 | A new object gets an id from a reserved block, `state` `present`, `p_exist` 0.9, `source` `perception` | `object` |
-| The box, room, label, counts, times and best view | `object`, `object_box` |
+| The state, `p_exist` and gripper frame. The box is valid (`geometry_valid`) only while the object has one and is not held, and `last_verified` moves only while it is present | `object` |
+| Each state change the memory made itself: `not_seen_in_view`, `seen_again` or `held_timeout` | `object_event` |
+| The box, room, label, counts, times and best view. An object without a box, which left the hand, keeps its last place and cloud | `object`, `object_box` |
 | The views, counted against the stored sightings | `object.viewpoints` |
 | The cloud, as float32 `x`, `y`, `z` | `object_cloud` |
 | The embedding, in its model's table only, and the length of its weighted sum | `object_<model>`, `object.fingerprint_weight` |
 | The label counts | `object_label` |
 | The sightings since the last save | `object_observation` |
 | An anchor's top surface, key `object-<id>-top` | `surface` |
-| Each movable object's `on` relation, or its removal | `object_relation` |
+| Each present movable object's `on` relation, or its removal. A held or missing object rests on nothing | `object_relation` |
 
 A seeded anchor that was seen again changes only its counts, times and sightings,
 never its geometry. A failed save rolls back, also when the `COMMIT` itself fails,
@@ -384,10 +407,14 @@ last round without publishing, and ignores a second SIGINT while it does, becaus
 
 ### 7. Restart
 
-At start, the node loads the map's live objects that have a measured box and came
-from perception or are anchors, with their clouds, label counts, vectors and `on`
-relations. A seeded anchor, which has no cloud, loads as a fixed track. So a
-restarted node goes on merging into the same objects and ids.
+At start, the node loads the map's live objects that came from perception or are
+anchors, with their clouds, label counts, vectors, states, `p_exist`, gripper frames
+and `on` relations. It loads an object with a measured box, and a `held` one
+without: that one still takes only the detections in its hand, and its
+`held_timeout_s` counts from its latest `held` event, or from a later detection in
+the hand. A `handed_over` object, and a `missing` one without a box, are not
+loaded. A seeded anchor, which has no cloud, loads as a fixed track. So a restarted
+node goes on merging into the same objects and ids.
 
 Three things make a restart merge as an uninterrupted run would:
 
@@ -400,11 +427,13 @@ Three things make a restart merge as an uninterrupted run would:
 - **The views.** They live in the stored sightings, so two stored objects that saw
   the same arrays and merge after a restart count those arrays once.
 
-Two things do not survive a restart, since they live in memory only. A movable
+Three things do not survive a restart, since they live in memory only. A movable
 object's recent detections are gone, so it keeps its stored box until a detection
 joins it. A move that waits for `settle_s` is gone too, so the cloud keeps the place
 the object left, until one viewpoint sees it move again and it stands `settle_s` at
-the new place ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)).
+the new place ([ADR-0032](decisions/0032-movable-box-from-the-newest-spot.md)). And
+the clear views counted toward `missing_views`, and the arrays counted toward
+`revive_views`, count from 0 again.
 
 ## Parameters
 
@@ -467,22 +496,31 @@ markers, and clients through the services.
 
 ### Held, missing and handed over
 
-A skill reports through `set_object_state` that the robot grasped an object, lost
-it from the hand, put it down at an unknown place, or handed it over. The row
+A skill reports through `set_object_state` that the robot grasped an object
+(`grasp_succeeded`, from `present` or `missing`), lost it from the hand
+(`grip_lost`), put it down at an unknown place (`place_succeeded`), or handed it over
+(`hand_over_succeeded`), each of the last three from `held`. Only a movable object
+changes state: an anchor is refused with `INVALID`, and nothing is written. The row
 changes first, in one transaction with an `object_event` and the request's ledger
-row, and the memory's track follows once that has committed.
+row, and the memory's track follows once that has committed. The object's state
+changes that the memory made itself and has not saved yet are dropped then, since
+the event just written starts from the row's state.
 
 - A `held` object keeps its points in memory and merges with nothing. It takes a
   movable detection whose centre lies within `hand_absorb_radius_m` (0.22 m) of its
   gripper at the array's stamp, when it answers to the label or looks like it and no
-  present object's centre lies nearer. Such a detection adds to its detection and
-  label counts but changes no points or box, so the cup in the hand never grows a second track or
-  stretches its box. Its box is not valid and it rests on nothing. It reloads after
-  a restart, and turns `missing` after `held_timeout_s` (600 s) with no new state
-  and no detection in the hand.
-- An object `set_object_state` makes `missing` has no box or points in memory and a
-  `p_exist` of 0.1. A cup seen at its old place again is a new object. One that
-  turned missing from view keeps them (see below).
+  confirmed present object's centre lies nearer. Such a detection adds to its
+  detection count and moves its last-seen time, but changes no points, box or
+  labels. So the cup in the hand never grows a second track, stretches its box, or
+  takes the name the detector gives it half hidden by the fingers. Its box is not
+  valid and it rests on nothing. It reloads after a restart, and turns `missing`
+  after `held_timeout_s` (600 s) with no new state and no detection in the hand
+  (cause `held_timeout`).
+- An object that `set_object_state` makes `missing`, or that times out in the hand,
+  has no box or points in memory and a `p_exist` of 0.1, unlike one that turned
+  missing from view (see below). A cup seen at its old place again is a new object.
+  A restart does not load such an object, and a grasp that names it later brings it
+  back into the memory `held`.
 - A `handed_over` object leaves the memory. Its row stays for `get_object` and the
   audit, and a default search leaves it out.
 
@@ -521,8 +559,9 @@ an `object_event` with the cause `not_seen_in_view`. A view that is not clear co
 nothing, and a detection that joins the object starts the count again. The object
 keeps its box and points, so detections at its place still join it. Once detections
 of `revive_views` (2) arrays with distinct stamps have joined it, it is `present`
-again (cause `seen_again`). On an equal match a present object takes a detection
-before a missing one.
+again (cause `seen_again`). The arrays of a present track that merges into it count
+too ([5. Upkeep](#5-upkeep), Duplicates). On an equal match a present object takes a
+detection before a missing one.
 
 The first three rules come from replaying `chula-drive-01`, where nothing moves.
 Without them, 8 of its 23 stored objects turned missing. In the simulation the
@@ -595,9 +634,10 @@ explains the output.
 - **Only a clear view finds an object gone.** An object that someone else takes away
   stays `present` until the camera has looked at its place clearly enough
   ([Missing from view](#missing-from-view)), and an object the robot never looks at
-  again never turns missing. The robot must stand still, within 0.3 m of where it
-  last saw the object, for at least 2 s: a robot that drives past the place, or looks
-  at it from elsewhere, never finds the object gone. Localization that jumps while
+  again never turns missing. The robot must stand still within 0.3 m of a camera
+  position that one of the object's recent detections came from, and its clear
+  views must span at least 2 s: a robot that drives past the place, or looks at it
+  from elsewhere, never finds the object gone. Localization that jumps while
   the robot stands still also stops the count for that array. `report_sighting`
   still answers `NOT_READY`.
 - **A twin at the place keeps an object present.** A detection of the same label
@@ -614,13 +654,12 @@ explains the output.
   revival has no time window either.
 - **The hand is found by TF only.** An array whose stamp the gripper's transform does
   not reach yet treats the object in the hand as any other detection, and three such
-  arrays store it as a new object. An object never seen before within
-  `hand_absorb_radius_m` of a full hand counts for the held object until the hand
-  moves away, and the held object takes the names the detector gives what it holds.
-- **A state change of an object merged in memory but not yet saved is lost:** after
-  a failed save, SetObjectState on that object's id still changes its row, and the
-  next save tombstones the row into the object that absorbed it, which keeps its own
-  state.
+  arrays store it as a new object. An object that is not confirmed yet counts for
+  the held object while it lies within `hand_absorb_radius_m` of the full hand.
+- **A state change of an object merged in memory but not yet saved is lost.** After
+  a failed save, `set_object_state` on that object's id still changes its row, and
+  the next save tombstones the row into the object that absorbed it, which keeps its
+  own state.
 - **Top surfaces only.** A shelf's inner levels are not found, so an object inside a
   shelf gets no relation, and the memory never stores `inside`.
 - **The detector's labels set the layers.** A strip of the sofa that the detector
@@ -688,7 +727,8 @@ explains the output.
   viewpoint differs, the place it saw the object leave stays in the cloud until the
   newer move settles. An
   object moved further than `match_distance` from its cloud becomes a new object,
-  and the old one stays where it was: only an unconfirmed track ages out.
+  and the old one stays `present` where it was until clear views of its empty place
+  turn it `missing` ([Missing from view](#missing-from-view)).
 - **Four cases split an object.** A still object whose localization drifts round a
   ring of 0.2 m and then returns inside it becomes two objects. A bottle held aside,
   or set down elsewhere, for longer than `settle_s` in front of a still camera, and
