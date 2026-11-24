@@ -617,6 +617,10 @@ explains the output.
   arrays store it as a new object. An object never seen before within
   `hand_absorb_radius_m` of a full hand counts for the held object until the hand
   moves away, and the held object takes the names the detector gives what it holds.
+- **A state change of an object merged in memory but not yet saved is lost:** after
+  a failed save, SetObjectState on that object's id still changes its row, and the
+  next save tombstones the row into the object that absorbed it, which keeps its own
+  state.
 - **Top surfaces only.** A shelf's inner levels are not found, so an object inside a
   shelf gets no relation, and the memory never stores `inside`.
 - **The detector's labels set the layers.** A strip of the sofa that the detector
