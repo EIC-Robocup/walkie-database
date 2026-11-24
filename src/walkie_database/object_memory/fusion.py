@@ -818,9 +818,10 @@ class ObjectMemory:
         The detection is movable, and its centre lies within ``hand_absorb_radius_m``
         of the track's gripper. The track answers to its label or looks like it (a
         visual similarity above 0, as for matching). And the centre lies no nearer
-        to the centre of a present movable track than to the gripper: a separate
-        object that the hand passes keeps its detections. The nearest such gripper
-        takes it.
+        to the centre of a confirmed present movable track than to the gripper: a
+        separate object that the hand passes keeps its detections. An unconfirmed
+        track there may be the object in the hand itself, seen once before TF
+        reached the gripper. The nearest such gripper takes it.
         """
         if not hands or self.config.layer_of(detection.label) != MOVABLE:
             return None
@@ -837,7 +838,12 @@ class ObjectMemory:
             return None
         distance, holder = min(near, key=lambda item: item[0])
         for track in self.tracks:
-            if track.state == PRESENT and track.layer == MOVABLE and track.matchable:
+            if (
+                track.state == PRESENT
+                and track.layer == MOVABLE
+                and track.matchable
+                and track.confirmed(self.config)
+            ):
                 middle = track.box.center if track.box is not None else track.points.mean(axis=0)
                 if float(np.linalg.norm(center - np.asarray(middle))) < distance:
                     return None

@@ -2371,6 +2371,22 @@ def test_with_both_hands_full_the_nearer_hand_takes_the_detection():
     assert (right.n_detections, left.n_detections) == (5, 6)
 
 
+def test_a_track_the_object_in_the_hand_started_without_the_hands_transform_does_not_keep_its_detections():
+    """One array before TF reached the hand started a track at the hand, nearer than the gripper."""
+    memory, cup = held_bottle()
+    [ghost] = memory.add([seen(bottle(LIFTED, seed=20), label="bottle", stamp=11.0, camera=CAMERA)])
+    assert ghost is not cup
+
+    for i, stamp in enumerate((11.5, 12.0, 12.5)):
+        [joined] = memory.add([seen(bottle(LIFTED, seed=21 + i), label="bottle", stamp=stamp, camera=CAMERA)],
+                              hand_positions={HAND: above(LIFTED, 0.06)})
+        assert joined is cup
+
+    assert (cup.n_detections, ghost.n_detections) == (8, 1)
+    memory.maintain(now=11.0 + MergeConfig().ghost_age_s + 1.0)
+    assert len(memory.tracks) == 1 and memory.tracks[0] is cup
+
+
 def test_the_bottle_in_the_hand_starts_no_ghost_and_keeps_its_box_while_the_arm_lifts_and_carries_it():
     """The gripper-following ghost of 2026-11-23: the lifted bottle started a second track, whose box grew."""
     memory = ObjectMemory()
