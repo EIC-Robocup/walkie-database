@@ -17,15 +17,20 @@ dozens of settings.
 `tools/replay_memory.py` (`pixi run memory-replay <bag>`) reads the bag in order
 with `rosbag2_py` and runs the node's steps, in one process with no ROS graph:
 
-1. It checks each array with `ingress.check_observation`, against the latest
-   `/clock` sample.
-2. It looks the array up in TF at its exact stamp, once 50 ms more of the bag has
-   been read. That is the node's lookup timeout.
+1. It checks each array with `ros.vision_input.check_observation`, against the
+   latest `/clock` sample.
+2. It looks the array up in TF at its exact stamp. An array with detections waits
+   until 50 ms more of the bag has been read, the node's lookup timeout. An array
+   with none uses what has been read so far, as the node looks it up without
+   waiting.
 3. It turns the array into map-frame detections with
-   `object_intake.map_detections`, the function the node calls.
-4. It merges them with `ObjectMemory.add`.
+   `ros.vision_input.map_detections`, the function the node calls, with
+   `ros.vision_input.camera_view` and the default gripper frames' positions at
+   that stamp.
+4. It merges them with `ObjectMemory.add`. An array with no detections is merged
+   too, so an object no longer where it was turns missing as on the node.
 5. After every merge period of `/clock`, it runs `maintain` and
-   `object_memory_store.save` into a scratch store, as the node's timer does.
+   `object_memory.persistence.save` into a scratch store, as the node's timer does.
 
 `--set NAME=VALUE` overrides a `MergeConfig` field. `--seed` starts from a copy
 of a seed store, with its anchors loaded as the node loads them after

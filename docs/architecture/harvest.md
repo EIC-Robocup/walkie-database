@@ -28,9 +28,11 @@ episode needs the same memory to start from. The harness gets that from a seed
 for the sim world, the restore tool, and the node's memory mode.
 
 walkie-agent-ros calls the harvest's first version v0, and this page plans
-for it. Object memory is not built yet, and in the sim the agent keeps
-people in its own in-memory people memory. So in v0 nothing writes to the
-database during an episode.
+for it. The object memory is built, but v0 sends it no detections: ingestion in
+the sim comes later
+([Detections from oracle perception or walkie-vision](#detections-from-oracle-perception-or-walkie-vision)).
+In the sim the agent keeps people in its own in-memory people memory. So in v0
+nothing writes to the database during an episode.
 
 ## Summary
 
@@ -57,8 +59,8 @@ database during an episode.
   exist yet, so
   Unrestricted harvest runs must not start until it names them
   ([How the self-evolving agent reaches memory](#how-the-self-evolving-agent-reaches-memory)).
-- **Later:** serving a rooms query, detections from oracle perception or
-  walkie-vision, and `classes` read as negative evidence.
+- **Later:** the agent's use of the rooms query, and detections from oracle
+  perception or walkie-vision in the sim.
 
 ## What the harvest needs
 
@@ -70,7 +72,7 @@ database during an episode.
 | The same start for every episode | Built: `db-restore`. New: a step in walkie-agent-ros's harness | Restore the worker's store and restart the node ([Restore it every episode](#restore-it-every-episode)). |
 | The service name the agent's policy allows | None | The node serves `/walkie_database/find_objects`, the name on the Standard level's allow-list. The harness must not remap or namespace it. |
 | Rooms by name | Later: the node serves the existing types | Until then, the agent answers room questions with its `list_locations` tool ([A rooms query](#a-rooms-query)). |
-| Memory filled from what the robot sees | Later: object memory | [Object Memory](object-memory.md), Proposed ([Detections](#detections-from-oracle-perception-or-walkie-vision)). |
+| Memory filled from what the robot sees | Built: object memory. Later: detections in the sim | [Object Memory](object-memory.md) merges the arrays on the node's `objects_topic`. Nothing publishes them in the harvest yet ([Detections](#detections-from-oracle-perception-or-walkie-vision)). |
 
 ## The sim seed
 
@@ -264,7 +266,7 @@ sequenceDiagram
 
 | Step | What the harness does | Why |
 | ---- | --------------------- | --- |
-| 1 | Stops the database node together with the agent and the sim. A kill is fine. | The relaunch checks that no node is left on the worker's domain. A node left running would also hold the store's lock, and, once object memory exists, live objects in its RAM ([ADR-0011](decisions/0011-merge-clouds-in-memory.md)). The kernel releases the lock when the node dies. |
+| 1 | Stops the database node together with the agent and the sim. A kill is fine. | The relaunch checks that no node is left on the worker's domain. A node left running would also hold the store's lock, and its object memory's live objects in its RAM ([ADR-0011](decisions/0011-merge-clouds-in-memory.md)). The kernel releases the lock when the node dies. |
 | 2 | Runs `pixi run db-restore --seed <seed> --db <worker's store> --map-folder <folder> --clock-kind ros_sim --replace`. The store is one file under the worker's folder `$WALKIE_TOOLS_HOME/harvest/<run-id>/w<i>/`. The exact layout is walkie-agent-ros's. | The tool recovers a killed node's `-wal` and reads its counters first, and refuses while anything holds the lock. A worker that kept making new paths would start each one's IDs from the seed's counters, so one ID could name two objects across episodes. |
 | 3 | Runs `pixi run db-memory -p db_path:=<file> -p map_folder:=<folder> -p map_id:=<id> -p use_sim_time:=true`, with absolute paths, the worker's `ROS_DOMAIN_ID` and Zenoh settings, and no remapping. | The agent's tool sends no map ID, so the node's `map_id` parameter picks the map ([ADR-0015](decisions/0015-messages-in-this-repository.md)). `db-memory` has no default paths. |
 | 4 | Calls `/walkie_database/find_objects` with an empty label until it answers with `success` true, with a timeout, and stops waiting if the node exits. In v0 it answers `Found 0 objects.` | See below. |
@@ -389,9 +391,9 @@ the same way.
 
 ### Detections from oracle perception or walkie-vision
 
-[Object Memory](object-memory.md) (Proposed) merges detections into
-objects. Each frame's detections arrive together, each with its own points
-and embedding ([ADR-0012](decisions/0012-per-detection-clouds-any-frame.md)).
+[Object Memory](object-memory.md) merges detections into objects. Each
+frame's detections arrive together, each with its own points and embedding
+([ADR-0012](decisions/0012-per-detection-clouds-any-frame.md)).
 Two producers are planned:
 
 - **On the robot, walkie-vision.** It publishes
@@ -435,9 +437,10 @@ for an object's position instead of asking walkie-ros perception.
 `ObjectDetectionArray` has a `classes` field: the names the detector looked
 for in that image. Its message comment says that a class in `classes`
 without a detection tells this database that no such object was visible in
-that image. Object memory does not use this yet: its cleanup drops objects
-by count and age. Negative evidence would let memory forget an object that
-was moved, within the camera's view. That is not designed.
+that image. Object memory uses it: clear views of a confirmed `present`
+object's empty place, from arrays whose `classes` hold its label, turn it
+`missing` ([Missing from view](object-memory.md#missing-from-view)). Its
+cleanup drops only unconfirmed tracks, by age.
 
 It only works if `classes` lists exactly what was looked for in each image.
 Re-prompting walkie-vision's streaming detector with an agent's noun would
