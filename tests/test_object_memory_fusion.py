@@ -2302,7 +2302,7 @@ def test_a_held_track_takes_a_detection_within_hand_absorb_radius_m_and_keeps_it
 
     if taken:
         assert joined is cup and len(memory.tracks) == 1
-        assert (cup.n_detections, cup.labels, cup.last_seen, cup.dirty) == (6, {"bottle": 6}, 11.0, True)
+        assert (cup.n_detections, cup.labels, cup.last_seen, cup.dirty) == (6, {"bottle": 5}, 11.0, True)
     else:
         assert joined is not cup and len(memory.tracks) == 2 and cup.n_detections == 5
     memory.maintain(now=12.0)
@@ -2359,7 +2359,16 @@ def test_the_object_in_the_hand_is_taken_under_another_name():
     memory, held = held_bottle()
     memory.add([seen(bottle(LIFTED, seed=40), label="cup", stamp=11.0, camera=CAMERA)],
                hand_positions={HAND: above(LIFTED, 0.05)})
-    assert held.labels == {"bottle": 5, "cup": 1} and len(memory.tracks) == 1
+    assert (held.n_detections, held.labels, len(memory.tracks)) == (6, {"bottle": 5}, 1)
+
+
+def test_a_long_carry_named_otherwise_never_renames_the_object_in_the_hand():
+    memory, cup = held_bottle()
+    for i in range(8):
+        memory.add([seen(bottle(LIFTED, seed=60 + i), label="cup", stamp=11.0 + 0.5 * i, camera=CAMERA)],
+                   hand_positions={HAND: above(LIFTED, 0.05)})
+    assert (cup.label, cup.labels, cup.n_detections, cup.last_seen) == ("bottle", {"bottle": 5}, 13, 14.5)
+    assert len(memory.tracks) == 1
 
 
 def test_with_both_hands_full_the_nearer_hand_takes_the_detection():

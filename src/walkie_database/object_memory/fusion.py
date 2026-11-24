@@ -63,8 +63,9 @@ States (``Track.state``)
     when the robot grasps it, and takes it out of the hand again
     (:meth:`ObjectMemory.apply_state`). A held track keeps its cloud and merges with
     nothing. It takes the movable detections that lie near its gripper
-    (``hand_absorb_radius_m``) and no others, and they change none of its geometry,
-    so the object in the hand never starts a second track or stretches its box. Once
+    (``hand_absorb_radius_m``) and no others, and they change none of its geometry
+    or names, so the object in the hand never starts a second track, stretches its
+    box or takes the name the detector gives it half hidden by the fingers. Once
     it leaves the hand it is missing, without its cloud
     and box, and the object's next detections start a new track where it is now;
     handed over, it leaves the memory. A held track with no news for
@@ -851,8 +852,11 @@ class ObjectMemory:
 
     @staticmethod
     def _count_in_hand(track: Track, detection: MapDetection) -> None:
-        """Count a detection of the object in the hand. Its points show where the hand is, so no geometry changes."""
-        track.labels[detection.label] = track.labels.get(detection.label, 0) + 1
+        """Count a detection of the object in the hand, without its points or its name.
+
+        The points show where the hand is. The name is often another, since the
+        fingers hide part of the object, and a long carry must not rename it.
+        """
         track.n_detections += 1
         track.last_seen = max(track.last_seen, detection.stamp)
         track.dirty = True
