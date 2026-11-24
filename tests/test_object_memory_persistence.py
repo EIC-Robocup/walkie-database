@@ -889,3 +889,31 @@ def test_a_missing_object_that_absorbs_a_new_track_keeps_its_row_and_turns_prese
     assert (row["state"], row["merged_into"], row["p_exist"]) == ("present", None, pytest.approx(0.9))
     assert events_of(store, cup.object_id) == [
         ("present", "missing", 12.5, "not_seen_in_view"), ("missing", "present", 14.5, "seen_again")]
+
+
+@pytest.mark.parametrize("anchor", ["made by the memory", "seeded"])
+def test_an_anchor_is_never_held_and_the_refusal_writes_nothing(store, anchor):
+    if anchor == "seeded":
+        with transaction(store):
+            store.execute(
+                """INSERT INTO object (id, map_id, label, source, layer, state, p_exist,
+                                       center_x, center_y, center_z, size_x, size_y, size_z,
+                                       first_seen, last_seen)
+                   VALUES (5, ?, 'table', 'map', 'anchor', 'present', 0.95, 2.0, 0.0, 0.37, 1.2, 0.8, 0.75, 0, 0)""",
+                (MAP,),
+            )
+        memory = ObjectMemory(CONFIG, load_tracks(store, MAP, CONFIG))
+        [table] = memory.tracks
+    else:
+        memory, _ = cup_on_table(store)
+        [table] = [t for t in memory.tracks if t.layer == ANCHOR]
+    row = dict(object_row(store, table.object_id))
+    changes = store.total_changes
+
+    with pytest.raises(Refused) as refused:
+        grasp(store, memory, table.object_id)
+
+    assert not isinstance(refused.value, Rejected)  # INVALID
+    assert store.total_changes == changes
+    assert dict(object_row(store, table.object_id)) == row
+    assert (table.state, table.gripper_frame) == (PRESENT, None) and table.box is not None

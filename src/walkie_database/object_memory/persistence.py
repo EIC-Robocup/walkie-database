@@ -517,9 +517,10 @@ def apply_set_object_state(
     one transaction, and the memory's track follows only after that, so a failure
     leaves both as they were. The object's box is no longer valid and it loses its
     ``on`` relation. A retry of the same request answers as the first one did and
-    writes nothing. Refuses an operation it does not do and a pose (UNSUPPORTED), a
-    state the operation does not start from, a hand not in *gripper_frames* for a
-    grasp, or another hand than the one holding the object (INVALID), and a stale
+    writes nothing. Refuses an operation it does not do and a pose (UNSUPPORTED), an
+    object that is not movable, a state the operation does not start from, a hand
+    not in *gripper_frames* for a grasp, or another hand than the one holding the
+    object (INVALID), and a stale
     expected_revision or a request id used for another request (CONFLICT).
     """
     if request.operation not in STATE_OPERATIONS:
@@ -552,6 +553,8 @@ def apply_set_object_state(
         # between the revision check and the update.
         row = current_object(conn, map_id, request.object_id)
         object_id = row["id"]
+        if row["layer"] != MOVABLE:
+            raise Refused(f"Object {object_id} is {row['layer']}, and only a movable object changes state.")
         if request.expected_revision != row["revision"]:
             raise WriteConflict(
                 f"Object {object_id} is at revision {row['revision']}, not {request.expected_revision}."
