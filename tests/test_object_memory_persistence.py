@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_object_memory_fusion import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, watch
+from test_object_memory_fusion import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, unseen, watch
 
 from walkie_database.errors import Refused, Rejected, WriteConflict
 from walkie_database.object_memory.fusion import (
@@ -858,3 +858,34 @@ def test_a_held_object_that_times_out_is_saved_missing_with_its_event(store):
     assert cup.state_changes == []
     run(memory, store, [17.0], lambda t: [])
     assert store.execute("SELECT count(*) FROM object_event WHERE object_id = ?", (cup.object_id,)).fetchone()[0] == 2
+
+
+# A camera 1.2 m up that looks down at the cup on the table from about 1.2 m away.
+EYE = (1.0, 0.1, 1.2)
+
+
+def lose_from_view(memory, track, *, start=10.0):
+    """Six empty arrays over 2.5 s from a still camera that looks at *track*: the memory turns it missing."""
+    unseen(memory, [start + 0.5 * i for i in range(6)], camera=EYE, at=track.box.center, classes=(track.label,))
+    assert track.state == MISSING
+
+
+def events_of(store, object_id):
+    return [tuple(e) for e in store.execute(
+        "SELECT old_state, new_state, ts, cause FROM object_event WHERE object_id = ? ORDER BY id", (object_id,))]
+
+
+def test_a_missing_object_that_absorbs_a_new_track_keeps_its_row_and_turns_present(store):
+    memory, cup = cup_on_table(store)
+    lose_from_view(memory, cup)
+    run(memory, store, [13.0], lambda t: [])
+    assert object_row(store, cup.object_id)["state"] == "missing"
+    # A wide mask named bowl around the cup: too little of it lies near the cup to join it
+    # under another name, so it starts a track, which merges with the cup at upkeep.
+    saved = run(memory, store, [14.0, 14.5], lambda t: [
+        seen(blob(cup.box.center, (0.36, 0.36, 0.1), count=600, seed=int(2 * t)), label="bowl", stamp=t)])
+    assert (saved.inserted, saved.merged) == ([], [])
+    row = object_row(store, cup.object_id)
+    assert (row["state"], row["merged_into"], row["p_exist"]) == ("present", None, pytest.approx(0.9))
+    assert events_of(store, cup.object_id) == [
+        ("present", "missing", 12.5, "not_seen_in_view"), ("missing", "present", 14.5, "seen_again")]

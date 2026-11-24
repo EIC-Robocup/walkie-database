@@ -69,7 +69,9 @@ States (``Track.state``)
     and box, and the object's next detections start a new track where it is now;
     handed over, it leaves the memory. A held track with no news for
     ``held_timeout_s`` turns missing. On an equal match a present track takes the
-    detection before a missing one, and in a merge a present track keeps its id.
+    detection before a missing one. In a merge a stored track keeps its id, and
+    of two stored tracks a present one does. A missing track that takes in a
+    present one counts the arrays that showed it toward ``revive_views``.
 
 Missing from view (``ObjectMemory.add`` with a :class:`CameraView`)
     An array also tells where the camera looked. A confirmed present movable track
@@ -1336,6 +1338,10 @@ class ObjectMemory:
                 for b in self.tracks[i + 1 :]:
                     if self._are_duplicates(a, b):
                         winner, loser = self._winner(a, b)
+                        if loser.object_id is not None and winner.object_id is None:
+                            # A stored object is never tombstoned into a track the store
+                            # does not hold: only a seeded anchor without an id outranks it.
+                            continue
                         self._absorb(winner, loser)
                         # Measured before the next pair is compared, and before the save.
                         self._clean(winner)
@@ -1394,9 +1400,9 @@ class ObjectMemory:
 
     @staticmethod
     def _winner(a: Track, b: Track) -> tuple[Track, Track]:
-        """The track that keeps its id: a seeded anchor, then a present one, then a stored one, then the most seen."""
+        """The track that keeps its id: a seeded anchor, then a stored one, then a present one, then the most seen."""
         def rank(t: Track):
-            return (t.fixed, t.state == PRESENT, t.object_id is not None, t.n_detections, -(t.object_id or 0), -t.key)
+            return (t.fixed, t.object_id is not None, t.state == PRESENT, t.n_detections, -(t.object_id or 0), -t.key)
 
         return (a, b) if rank(a) >= rank(b) else (b, a)
 
@@ -1418,6 +1424,11 @@ class ObjectMemory:
         winner.unsaved_views |= loser.unsaved_views
         if loser.object_id is not None:
             winner.views_counted = False
+        if winner.state == MISSING and loser.state == PRESENT:
+            # The arrays that showed the present track count toward revive_views, as
+            # if their detections had joined the missing one.
+            for stamp in sorted(loser.unsaved_views):
+                self._seen(winner, stamp)
         winner.first_seen = min(winner.first_seen, loser.first_seen)
         winner.last_seen = max(winner.last_seen, loser.last_seen)
         winner.best_view_quality = max(winner.best_view_quality, loser.best_view_quality)

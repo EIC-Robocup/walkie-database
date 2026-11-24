@@ -2191,6 +2191,58 @@ def test_a_present_track_keeps_its_id_when_it_merges_with_a_missing_one_seen_mor
     assert winner is present and winner.state == PRESENT
 
 
+def wide_mask(stamp, seed):
+    """A mask named cup around the bottle at HERE that lies too little near it to join it under another name.
+
+    About half of it lies near the bottle, while the whole bottle lies near it, so
+    the track it starts is a duplicate of the bottle's.
+    """
+    return seen(blob(HERE, (0.36, 0.36, 0.2), count=600, seed=seed), label="cup", stamp=stamp, camera=CAMERA)
+
+
+def test_a_stored_missing_track_keeps_its_id_and_turns_present_when_it_absorbs_a_track_seen_in_revive_views_arrays():
+    missing = bottle_track(42, state=MISSING, p_exist=0.1)
+    memory = ObjectMemory(tracks=[missing])
+    [fresh] = memory.add([wide_mask(11.0, seed=7)])
+    assert fresh is not missing and fresh.object_id is None
+    assert memory.add([wide_mask(11.5, seed=8)]) == [fresh]
+
+    result = memory.maintain(now=12.0)
+
+    assert result.merged == []
+    assert len(memory.tracks) == 1 and memory.tracks[0] is missing
+    assert (missing.state, missing.p_exist, missing.n_detections) == (PRESENT, 0.9, 7)
+    assert missing.state_changes == [StateChange(MISSING, PRESENT, 11.5, "seen_again")]
+
+
+def test_a_stored_missing_track_counts_the_one_array_of_a_track_it_absorbs_toward_revive_views():
+    missing = bottle_track(42, state=MISSING, p_exist=0.1)
+    memory = ObjectMemory(tracks=[missing])
+    [fresh] = memory.add([wide_mask(11.0, seed=7)])
+    assert fresh is not missing
+
+    memory.maintain(now=12.0)
+
+    assert len(memory.tracks) == 1 and memory.tracks[0] is missing
+    assert (missing.state, missing.n_detections, missing.state_changes) == (MISSING, 6, [])
+    # One more array, as for a missing track that detections join.
+    assert memory.add([seen(bottle(HERE, seed=9), label="bottle", stamp=12.5, camera=CAMERA)]) == [missing]
+    assert missing.state_changes == [StateChange(MISSING, PRESENT, 12.5, "seen_again")]
+
+
+def test_a_stored_track_never_merges_into_a_track_the_store_does_not_hold():
+    seeded = Track(key=1, layer=ANCHOR, points=np.zeros((0, 3)), labels={"table": 1}, first_seen=0.0, last_seen=0.0,
+                   fixed=True, box=Box((2.0, 0.0, 0.4), (1.2, 0.8, 0.8)), dirty=False, needs_cleanup=False)
+    points = voxel_downsample(blob((2.0, 0.0, 0.4), (1.0, 0.6, 0.6), count=2000), 0.025)
+    table = Track(key=2, layer=ANCHOR, points=points, labels={"table": 3}, first_seen=1.0, last_seen=2.0,
+                  n_detections=3, n_views=3, object_id=5, box=upright_box(points, percentile=2.0, minimum=0.025),
+                  dirty=False, needs_cleanup=False)
+    memory = ObjectMemory(tracks=[seeded, table])
+    result = memory.maintain(now=5.0)
+    assert result.merged == []
+    assert [t.key for t in memory.tracks] == [1, 2]
+
+
 def test_a_held_track_with_no_news_for_held_timeout_s_turns_missing():
     cup = bottle_track(3)
     memory = ObjectMemory(MergeConfig(held_timeout_s=60.0), tracks=[cup])
