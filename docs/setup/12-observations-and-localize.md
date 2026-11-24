@@ -1,7 +1,10 @@
 # 12. Check Observations and Localize Them
 
 **Goal:** make the node receive vision's arrays and check them, serve
-`LocalizeObjects`, and answer the object memory's writes with `NOT_READY`.
+`LocalizeObjects`, and answer the object memory's writes with `NOT_READY`. Since
+then, `set_object_state` is served in memory mode, and the other four writes still
+answer `NOT_READY`
+([The object contract](../architecture/database.md#the-object-contract)).
 
 ## Background
 
@@ -54,7 +57,7 @@ synthetic poses.
 | File | What it checks |
 | ---- | -------------- |
 | `tests/test_ingress.py` | Each rule of the checks, the JPEG header reader, and that the slot keeps only the newest valid array |
-| `tests/test_localize.py` | A moving camera uses its pose at each stamp, with no fallback to the latest. Indexes stay in order. Stale and future arrays, a clock reset, the real `/tf` topic, zero rows after arrays on the topic, and `NOT_READY` writes that keep nothing |
+| `tests/test_localize.py` | A moving camera uses its pose at each stamp, with no fallback to the latest. Indexes stay in order. Stale and future arrays, a clock reset, the real `/tf` topic, zero rows after arrays on the topic, and the writes not built yet, which answer `NOT_READY` and keep nothing |
 
 !!! note "What has not run"
     The tests use synthetic arrays and transforms on Fast DDS. No real camera, robot

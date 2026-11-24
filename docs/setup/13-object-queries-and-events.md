@@ -8,7 +8,9 @@ merging any detection.
 
 Step 10 froze the types, and step 11 seeds a store with rooms, anchors and the
 catalogue. This step reads those rows. A received array still creates no object row,
-and the five object writes still answer `NOT_READY`.
+and the five object writes still answer `NOT_READY`. Since then, `set_object_state`
+is served in memory mode, and the other four still answer `NOT_READY`
+([The object contract](../architecture/database.md#the-object-contract)).
 [Object queries](../architecture/database.md#object-queries) has the exact rules,
 [ADR-0021](../architecture/decisions/0021-rooms-and-object-queries.md) explains the
 filtered scan, and [ADR-0022](../architecture/decisions/0022-task-event-log.md) the
@@ -78,7 +80,7 @@ They need no robot, no camera and no model. Every vector is a made-up direction.
 | ---- | -------------- |
 | `tests/test_queries.py` | Each filter, attribute results, the score and belief, missing boxes and weights, relations, superlatives, vectors and the word fallback, priors, merged and discarded ids |
 | `tests/test_events.py` | The pose and room of a line, a missing transform, retries and conflicts, refusals that write nothing, people and sessions, forgetting a session, and the search |
-| `tests/test_object_services.py` | Every handler over the middleware, the parameters, `NOT_READY` without memory mode or before the first clock sample, the five writes that keep nothing, and the snapshot through a late subscriber |
+| `tests/test_object_services.py` | Every handler over the middleware, the parameters, `NOT_READY` without memory mode, with nothing kept, or before the first clock sample, and the snapshot through a late subscriber |
 | `tests/test_query_benchmark.py` | Complete answers over 500 synthetic objects, checked against a plain filter. With `-s` it prints the median and 95th percentile of each query, and asserts no time |
 
 !!! note "What has not run"

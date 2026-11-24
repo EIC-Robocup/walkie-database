@@ -1,7 +1,7 @@
 # ADR-0030: Retire the local pair gate, and pin the contract in this repository's tests
 
 <!-- --8<-- [start:body] -->
-**Status:** Accepted · **Date:** 2026-11-18
+**Status:** Accepted · **Date:** 2026-11-18 · Since `set_object_state` is served, the write test cited below, now in `tests/test_ros_frames.py` ([ADR-0031](/architecture/decisions/0031-package-layout.md)), covers only the other four writes
 
 **Context**
 
