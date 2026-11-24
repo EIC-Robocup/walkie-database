@@ -9,6 +9,7 @@ import pytest
 from test_object_memory_fusion import HERE, MODEL, SETTLED, blob, embedding_near, seen, unit, unseen, watch
 
 from walkie_database.errors import Refused, Rejected, WriteConflict
+from walkie_database.object_memory import persistence
 from walkie_database.object_memory.fusion import (
     ANCHOR,
     HELD,
@@ -949,3 +950,30 @@ def test_a_grasp_of_a_missing_object_the_memory_did_not_load_brings_it_into_the_
     run(restarted, store, [70.0], lambda t: [])
     assert object_row(store, cup.object_id)["state"] == "missing"
     assert events_of(store, cup.object_id)[-1] == ("held", "missing", 70.0, "held_timeout")
+
+
+def test_a_grasp_whose_reload_fails_writes_nothing_so_its_retry_brings_the_object_back(store, monkeypatch):
+    memory, cup = cup_on_table(store)
+    grasp(store, memory, cup.object_id)
+    set_state(store, memory, state_request(store, cup.object_id, "grip_lost", request_id="lost"), now=6.0)
+    restarted = ObjectMemory(memory.config, load_tracks(store, MAP, memory.config))
+    before = tuple(object_row(store, cup.object_id))
+    events = events_of(store, cup.object_id)
+
+    def failing_read(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(persistence, "load_tracks", failing_read)
+        with pytest.raises(sqlite3.OperationalError):
+            grasp(store, restarted, cup.object_id, request_id="again", now=7.0)
+
+    # The store and the memory still agree that the cup is missing and not held.
+    assert tuple(object_row(store, cup.object_id)) == before
+    assert events_of(store, cup.object_id) == events
+    assert cup.object_id not in {t.object_id for t in restarted.tracks}
+    # The ledger holds no answer for the request, so its retry is a fresh grasp.
+    result = grasp(store, restarted, cup.object_id, request_id="again", now=7.5)
+    assert (result.state, result.replayed) == (HELD, False)
+    [held] = [t for t in restarted.tracks if t.object_id == cup.object_id]
+    assert (held.state, held.gripper_frame, held.held_since) == (HELD, HAND, 7.5)

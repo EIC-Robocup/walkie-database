@@ -524,7 +524,7 @@ def apply_set_object_state(
     one transaction, and the memory's track follows only after that, so a failure
     leaves both as they were. A missing object without geometry, which the memory
     does not hold after a restart, comes back into it held, as load_tracks loads a
-    held object. The object's box is no longer valid and it loses its
+    held object; its row is read inside the transaction. The object's box is no longer valid and it loses its
     ``on`` relation. A retry of the same request answers as the first one did and
     writes nothing. Refuses an operation it does not do and a pose (UNSUPPORTED), an
     object that is not movable, a state the operation does not start from, a hand
@@ -586,12 +586,15 @@ def apply_set_object_state(
                          task_id=request.task_id or None)
         record_write(conn, request.request_id, request.task_id, SET_OBJECT_STATE, payload,
                      {"object_id": object_id, "state": state, "revision": revision}, now)
-    # Only after the commit: a rollback must leave the track as it was.
+        restored = []
+        if memory is not None and not row["geometry_valid"] and all(t.object_id != object_id for t in memory.tracks):
+            # A missing object without geometry, which a restart does not load: read its
+            # row as a restart would load it now. Inside the transaction, so a failed read
+            # rolls the change back rather than leaving the memory without the object.
+            restored = load_tracks(conn, map_id, memory.config, object_id=object_id)
+    # Only after the commit: a rollback must leave the memory as it was.
     if memory is not None:
-        track = memory.apply_state(object_id, state, now, gripper_frame=hand if state == HELD else None)
-        if track is None and not row["geometry_valid"]:
-            # A missing object without geometry, which a restart does not load: the
-            # memory takes it back as a restart would load its row now.
-            for loaded in load_tracks(conn, map_id, memory.config, object_id=object_id):
-                memory.restore(loaded)
+        memory.apply_state(object_id, state, now, gripper_frame=hand if state == HELD else None)
+        for loaded in restored:
+            memory.restore(loaded)
     return StateResult(object_id, state, revision, replayed=False)
