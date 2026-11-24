@@ -384,8 +384,13 @@ def _inside(x: float, y: float, outline: Sequence[Sequence[float]]) -> bool:
     return inside
 
 
-def load_tracks(conn: sqlite3.Connection, map_id: str, config: MergeConfig) -> list[Track]:
+def load_tracks(
+    conn: sqlite3.Connection, map_id: str, config: MergeConfig, *, object_id: int | None = None
+) -> list[Track]:
     """The live objects of a map as tracks: those the memory made, and measured seeded anchors.
+
+    With *object_id*, only that object's track, if it is one of them. Keys count
+    from 1.
 
     An object with no cloud, as a seeded anchor, becomes a fixed track with its box.
     An anchor the memory made gets back the height of its top surface, and every
@@ -399,14 +404,16 @@ def load_tracks(conn: sqlite3.Connection, map_id: str, config: MergeConfig) -> l
     never writes, comes back present.
     """
     tracks = []
+    only = "" if object_id is None else "AND o.id = ?"
     rows = conn.execute(
         f"""SELECT o.*, c.points AS cloud FROM object AS o
             LEFT JOIN object_cloud AS c ON c.object_id = o.id
             WHERE o.map_id = ? AND o.{_LIVE} AND o.state != ?
               AND (o.geometry_valid = 1 OR o.state = ?)
               AND (o.source = 'perception' OR o.layer = 'anchor')
+              {only}
             ORDER BY o.id""",
-        (map_id, HANDED_OVER, HELD),
+        (map_id, HANDED_OVER, HELD) if object_id is None else (map_id, HANDED_OVER, HELD, object_id),
     ).fetchall()
     for key, row in enumerate(rows, start=1):
         labels = {
@@ -515,7 +522,9 @@ def apply_set_object_state(
 
     The row, its revision, an object_event and the request's ledger row commit in
     one transaction, and the memory's track follows only after that, so a failure
-    leaves both as they were. The object's box is no longer valid and it loses its
+    leaves both as they were. A missing object without geometry, which the memory
+    does not hold after a restart, comes back into it held, as load_tracks loads a
+    held object. The object's box is no longer valid and it loses its
     ``on`` relation. A retry of the same request answers as the first one did and
     writes nothing. Refuses an operation it does not do and a pose (UNSUPPORTED), an
     object that is not movable, a state the operation does not start from, a hand
@@ -579,5 +588,10 @@ def apply_set_object_state(
                      {"object_id": object_id, "state": state, "revision": revision}, now)
     # Only after the commit: a rollback must leave the track as it was.
     if memory is not None:
-        memory.apply_state(object_id, state, now, gripper_frame=hand if state == HELD else None)
+        track = memory.apply_state(object_id, state, now, gripper_frame=hand if state == HELD else None)
+        if track is None and not row["geometry_valid"]:
+            # A missing object without geometry, which a restart does not load: the
+            # memory takes it back as a restart would load its row now.
+            for loaded in load_tracks(conn, map_id, memory.config, object_id=object_id):
+                memory.restore(loaded)
     return StateResult(object_id, state, revision, replayed=False)

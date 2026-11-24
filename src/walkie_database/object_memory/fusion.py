@@ -1484,6 +1484,13 @@ class ObjectMemory:
         track.state_changes.clear()
         return track
 
+    def restore(self, track: Track) -> Track:
+        """Take in a track the store loaded for an object the memory does not hold, under a key of its own."""
+        track.key = self._next_key
+        self._next_key += 1
+        self.tracks.append(track)
+        return track
+
     def _set_state(self, track: Track, state: str, now: float, *, gripper_frame: str | None = None) -> None:
         """Move a track to HELD, or out of the hand to MISSING or HANDED_OVER, with its p_exist."""
         track.state = state

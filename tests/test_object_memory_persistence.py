@@ -926,3 +926,26 @@ def test_a_grasp_drops_the_state_change_the_memory_has_not_saved_yet(store):
     run(memory, store, [14.0], lambda t: [])
     assert object_row(store, cup.object_id)["state"] == "held"
     assert events_of(store, cup.object_id) == [("present", "held", 13.0, "test")]
+
+
+def test_a_grasp_of_a_missing_object_the_memory_did_not_load_brings_it_into_the_memory_held(store):
+    memory, cup = cup_on_table(store, replace(CONFIG, held_timeout_s=60.0))
+    grasp(store, memory, cup.object_id)
+    set_state(store, memory, state_request(store, cup.object_id, "grip_lost", request_id="lost"), now=6.0)
+    # After a restart the memory does not hold a missing object without geometry.
+    restarted = ObjectMemory(memory.config, load_tracks(store, MAP, memory.config))
+    assert cup.object_id not in {t.object_id for t in restarted.tracks}
+    count = len(restarted.tracks)
+
+    grasp(store, restarted, cup.object_id, request_id="again", now=7.0)
+
+    [held] = [t for t in restarted.tracks if t.object_id == cup.object_id]
+    assert (held.state, held.gripper_frame, held.held_since) == (HELD, HAND, 7.0)
+    assert len(restarted.tracks) == count + 1 and len({t.key for t in restarted.tracks}) == count + 1
+    # It takes the detections of the cup in the hand, and times out like any held object.
+    [joined] = restarted.add([seen(blob((2.1, 0.1, 0.95), (0.07, 0.07, 0.1), seed=9), label="cup", stamp=8.0)],
+                             hand_positions={HAND: (2.1, 0.1, 1.0)})
+    assert joined is held and len(restarted.tracks) == count + 1
+    run(restarted, store, [70.0], lambda t: [])
+    assert object_row(store, cup.object_id)["state"] == "missing"
+    assert events_of(store, cup.object_id)[-1] == ("held", "missing", 70.0, "held_timeout")
