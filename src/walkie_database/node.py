@@ -507,11 +507,15 @@ class DatabaseNode(Node):
         track takes the detections of it in the hand, and so does where the camera
         looked, so that an object no longer at its place turns missing. An array with
         no detections is merged too: it shows that nothing the detector looks for is
-        in view.
+        in view. Only an array with detections waits for its transform. An empty one
+        whose transform the buffer lacks costs one of the several clear views an
+        object needs to turn missing, so it does not hold up the node's only
+        executor; it counts in tf_misses all the same.
         """
         header = message.header
         stamp = rclpy.time.Time.from_msg(header.stamp)
-        found = self._frames.lookup(self._map_frame, header.frame_id, stamp)
+        lookup = self._frames.lookup if message.detections else self._frames.lookup_nowait
+        found = lookup(self._map_frame, header.frame_id, stamp)
         if found is None:
             self.tf_misses += 1
             self.get_logger().warning(

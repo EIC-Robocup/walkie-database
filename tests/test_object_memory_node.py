@@ -428,6 +428,24 @@ def test_an_empty_array_with_no_transform_is_counted(node):
     assert node.tf_misses == 1
 
 
+def test_only_an_array_with_detections_waits_for_the_cameras_transform(node, monkeypatch):
+    """An empty array that TF has not caught up with costs one clear view, so the executor does not wait for it."""
+    buffer = node._frames.buffer
+    waits = []
+    original = buffer.lookup_transform
+
+    def recording(target, source, time, timeout=None):
+        if source == "head_camera_optical":
+            waits.append(timeout.nanoseconds / 1e9)
+        return original(target, source, time, timeout)
+
+    monkeypatch.setattr(buffer, "lookup_transform", recording)
+    node._on_objects(observation(wall_now(node), []))
+    assert (waits, node.tf_misses) == ([0.0], 1)
+    node._on_objects(observation(wall_now(node), [np.full((40, 3), 0.5)]))
+    assert (waits, node.tf_misses) == ([0.0, 0.05], 2)
+
+
 @pytest.mark.parametrize(("parameters", "match"), [
     ({"missing_views": 0}, "missing_views and revive_views must be at least 1"),
     ({"revive_views": 0}, "missing_views and revive_views must be at least 1"),

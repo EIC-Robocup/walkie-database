@@ -7,8 +7,10 @@ The bag needs the detection topic, /tf, /tf_static and /clock. The tool reads it
 order and does what the node does in memory mode, without ROS discovery or timing:
 
 - Each array is checked by ``ros.vision_input.check_observation`` against the latest
-  /clock sample, then looked up in TF at its exact stamp once 50 ms more of the bag
-  has been read (the node's lookup timeout), and merged through
+  /clock sample, then looked up in TF at its exact stamp, in arrival order: an array
+  with detections once 50 ms more of the bag has been read (the node's lookup
+  timeout), an empty one with what the bag has given so far, as the node looks it
+  up without waiting. It is merged through
   ``ros.vision_input.map_detections``, with ``ros.vision_input.camera_view`` and the
   default gripper frames' positions at that stamp. An array with no detections is
   merged too, so an object no longer where it was turns missing as on the node.
@@ -127,7 +129,7 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
     intake = Intake()
     now = None
     next_tick = None
-    pending: deque = deque()  # (receive time, array) waiting for the lookup delay
+    pending: deque = deque()  # (time its lookup may run, array), in arrival order
 
     def look_up(message) -> None:
         stamp = rclpy.time.Time.from_msg(message.header.stamp)
@@ -151,7 +153,7 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
     while reader.has_next():
         name, data, received_ns = reader.read_next()
         received = received_ns / 1e9
-        while pending and pending[0][0] + LOOKUP_DELAY_S <= received:
+        while pending and pending[0][0] <= received:
             look_up(pending.popleft()[1])
         if name == "/clock":
             now = _clock_seconds(data, classes[name])
@@ -177,7 +179,7 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
             except Rejected as e:
                 intake.rejected[e.code] = intake.rejected.get(e.code, 0) + 1
                 continue
-            pending.append((received, message))
+            pending.append((received + (LOOKUP_DELAY_S if message.detections else 0.0), message))
     while pending:
         look_up(pending.popleft()[1])
     if now is not None:
