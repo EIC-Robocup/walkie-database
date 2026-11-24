@@ -1469,7 +1469,9 @@ class ObjectMemory:
         start a new track wherever it is now; unlike a track missing from view, it
         cannot be seen again. HANDED_OVER drops the track. No state
         change is queued, since the caller recorded it, and the track stays clean.
-        Returns the track, or None when the memory does not hold the object.
+        State changes the memory queued but has not saved are dropped: they start
+        from a state the store no longer holds. Returns the track, or None when the
+        memory does not hold the object.
         """
         if state not in (HELD, MISSING, HANDED_OVER):
             raise ValueError(f"apply_state takes held, missing or handed_over, not {state}.")
@@ -1479,6 +1481,7 @@ class ObjectMemory:
         if state == HANDED_OVER:
             self.tracks.remove(track)
         self._set_state(track, state, now, gripper_frame=gripper_frame)
+        track.state_changes.clear()
         return track
 
     def _set_state(self, track: Track, state: str, now: float, *, gripper_frame: str | None = None) -> None:

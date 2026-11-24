@@ -917,3 +917,12 @@ def test_an_anchor_is_never_held_and_the_refusal_writes_nothing(store, anchor):
     assert store.total_changes == changes
     assert dict(object_row(store, table.object_id)) == row
     assert (table.state, table.gripper_frame) == (PRESENT, None) and table.box is not None
+
+
+def test_a_grasp_drops_the_state_change_the_memory_has_not_saved_yet(store):
+    memory, cup = cup_on_table(store)
+    lose_from_view(memory, cup)  # in the memory only: the store still has the cup present
+    grasp(store, memory, cup.object_id, now=13.0)
+    run(memory, store, [14.0], lambda t: [])
+    assert object_row(store, cup.object_id)["state"] == "held"
+    assert events_of(store, cup.object_id) == [("present", "held", 13.0, "test")]
