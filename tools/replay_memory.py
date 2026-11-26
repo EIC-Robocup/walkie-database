@@ -42,9 +42,11 @@ import struct
 import sys
 import tempfile
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import rclpy.duration
 import rclpy.time
 import rosbag2_py
 from rclpy.serialization import deserialize_message
@@ -107,8 +109,17 @@ def _clock_seconds(data: bytes, clock_type) -> float:
     return stamp_seconds(deserialize_message(data, clock_type).clock)
 
 
-def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) -> Intake:
-    """Read a bag once into the steps the node would take. Independent of MergeConfig."""
+def read_intake(
+    bag: str, *, topic: str, map_frame: str, merge_period: float,
+    rewrite_tf: Callable[[object], list] | None = None, lookup_shift: float = 0.0,
+) -> Intake:
+    """Read a bag once into the steps the node would take. Independent of MergeConfig.
+
+    *rewrite_tf*, when given, receives every /tf transform and returns the transforms
+    to store in its place (none drops it), for example to replace localization with a
+    ground-truth pose. *lookup_shift* moves every TF lookup that many seconds from the
+    array's stamp, to test for a stamp offset between the images and TF.
+    """
     reader = rosbag2_py.SequentialReader()
     reader.open(rosbag2_py.StorageOptions(uri=bag, storage_id=""), rosbag2_py.ConverterOptions("cdr", "cdr"))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
@@ -133,6 +144,8 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
 
     def look_up(message) -> None:
         stamp = rclpy.time.Time.from_msg(message.header.stamp)
+        if lookup_shift:
+            stamp = stamp + rclpy.duration.Duration(nanoseconds=round(lookup_shift * 1e9))
         try:
             found = buffer.lookup_transform(map_frame, message.header.frame_id, stamp)
         except TransformException:
@@ -164,7 +177,8 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
                 next_tick += merge_period
         elif name == "/tf":
             for transform in deserialize_message(data, classes[name]).transforms:
-                buffer.set_transform(transform, "bag")
+                for kept in ([transform] if rewrite_tf is None else rewrite_tf(transform)):
+                    buffer.set_transform(kept, "bag")
         elif name == "/tf_static":
             for transform in deserialize_message(data, classes[name]).transforms:
                 buffer.set_transform_static(transform, "bag")
@@ -179,7 +193,8 @@ def read_intake(bag: str, *, topic: str, map_frame: str, merge_period: float) ->
             except Rejected as e:
                 intake.rejected[e.code] = intake.rejected.get(e.code, 0) + 1
                 continue
-            pending.append((received + (LOOKUP_DELAY_S if message.detections else 0.0), message))
+            wait = LOOKUP_DELAY_S + max(0.0, lookup_shift) if message.detections else max(0.0, lookup_shift)
+            pending.append((received + wait, message))
     while pending:
         look_up(pending.popleft()[1])
     if now is not None:
@@ -215,11 +230,17 @@ def _scratch_store(path: Path, seed: str | None) -> tuple[sqlite3.Connection, st
     return conn, maps[0]
 
 
-def run(intake: Intake, config: MergeConfig, seed: str | None = None) -> Run:
+def run(
+    intake: Intake, config: MergeConfig, seed: str | None = None,
+    adjust: Callable[[ObjectMemory, Step], Step | None] | None = None,
+) -> Run:
     """Merge the steps with one configuration, saving into a scratch store as the node does.
 
     With *seed*, the scratch store starts as a copy of that store, and the memory
-    starts from its live objects, as the node does after ``db-restore``.
+    starts from its live objects, as the node does after ``db-restore``. *adjust*, when
+    given, sees the memory and each array before it merges, and returns the array to
+    merge, for example with its points registered to what the memory holds, or None to
+    drop the array as if it never arrived.
     """
     maintenance = Maintenance()
     saves = 0
@@ -230,6 +251,10 @@ def run(intake: Intake, config: MergeConfig, seed: str | None = None) -> Run:
         relations = load_relations(conn, map_id)
         for step in intake.steps:
             if step.detections is not None:
+                if adjust is not None:
+                    step = adjust(memory, step)
+                    if step is None:
+                        continue
                 memory.add(step.detections, view=step.view, hand_positions=step.hands)
                 # A save clears the queued changes, so read them after every array.
                 flipped.update(
