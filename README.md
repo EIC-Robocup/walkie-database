@@ -15,6 +15,35 @@ searches them by meaning (vector search with
 - [Architecture](https://eic-robocup-2026.github.io/walkie-database/architecture/):
   the tables, the search indexes, and the decisions behind them.
 
+## What is where
+
+Two words come up everywhere.
+
+- **Scene graph**: the things the robot knows and how they relate. It holds the rooms, the
+  furniture and its top surfaces, the objects, and which object is `on` or `inside` which.
+  The code, the logs and some pages call it the *object memory*. It is the same thing.
+- **Store**: the database itself, which is one SQLite file.
+
+| Part            | What it does                                                | Where in `src/walkie_database/` |
+| --------------- | ----------------------------------------------------------- | ------------------------------- |
+| **Scene graph** | Turns camera detections into objects, saves them, and answers "where is the bottle?" | `object_memory/`, `objects.py`, `scene.py`, `queries.py` |
+| **Database**    | Opens the file, holds its tables (`store/migrations/`), locks it, and finds the vector tables | `store/`, `vector_tables.py` |
+| **People**      | Sessions, people, faces and appearances                     | `people.py`                     |
+| **Task log**    | What happened during a task                                 | `events.py`                     |
+| **ROS**         | The node, its services, and messages in and out             | `node.py`, `ros/`               |
+| **Setup**       | Builds, restores or fakes a store. The node never loads it  | `seeds/`, `demo.py`             |
+| **Shared**      | Refusals, rotations, and the check that a store fits its map | `errors.py`, `geometry.py`, `maps.py` |
+
+How a bottle gets into the scene graph, and out again:
+
+1. `ros/vision_input.py` checks the camera's detections and moves them into the map frame.
+2. `object_memory/fusion.py` merges them into objects, in RAM.
+3. `object_memory/persistence.py` saves the objects about every 2 seconds, and decides what
+   is `on` what.
+4. `queries.py` answers a search from the store, not from RAM.
+
+[Repository layout](#repository-layout) describes every file.
+
 ## Quick start
 
 ```bash
