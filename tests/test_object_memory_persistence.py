@@ -208,16 +208,18 @@ def test_a_bottle_never_seen_down_to_the_table_gets_no_relation(store):
     assert saved.relations == {}
 
 
-def test_a_cup_lifted_off_the_table_loses_its_relation(store):
+@pytest.mark.parametrize("move", [(0.0, 0.0, 0.5), (0.0, 0.0, 0.3), (0.8, 0.0, 0.15)],
+                         ids=["high", "just past a hidden foot", "beside the table"])
+def test_a_cup_taken_off_the_table_loses_its_relation(store, move):
     memory = ObjectMemory(CONFIG)
     run(memory, store, [1.0, 2.0], lambda t: [
         seen(table_points(int(t)), label="table", stamp=t),
         seen(blob((2.1, 0.1, 0.80), (0.07, 0.07, 0.1), seed=int(t)), label="cup", stamp=t),
     ])
     cup = next(t for t in memory.tracks if t.label == "cup")
-    lift = np.array([0.0, 0.0, 0.5])
-    cup.set_points(cup.points + lift)
-    cup.recent = [replace(view, center=view.center + lift, points=view.points + lift) for view in cup.recent]
+    move = np.array(move)
+    cup.set_points(cup.points + move)
+    cup.recent = [replace(view, center=view.center + move, points=view.points + move) for view in cup.recent]
     cup.needs_cleanup = cup.dirty = True
     saved = run(memory, store, [3.0], lambda t: [])
     assert saved.relations == {}
