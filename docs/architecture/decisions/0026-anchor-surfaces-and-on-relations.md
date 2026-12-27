@@ -36,14 +36,22 @@ below it.
     - it is the nearest in height of the surfaces that pass.
 
     The object keeps one `on` row, weight 0.9, which names the surface. An object
-    that matches no surface loses its `on` row.
+    that matches no surface loses its `on` row, with one exception (added
+    2026-12-27). It keeps the row while its centre stays over the same surface and
+    its bottom is at most 0.25 m above it (`HIDDEN_FOOT_M`).
 
 **Consequences**
 
 - In the Chula drive, the kitchen table and the bar measured 0.759 m against a
   true 0.75 m, and the stools about 0.505 m against 0.49 m.
-- Relations follow the geometry: an object lifted off a table loses its relation
-  at the next save, and nothing stores a relation that the boxes contradict.
+- Relations follow the geometry: an object lifted more than 0.25 m off a table
+  loses its relation at the next save. An object held still less than that above
+  the table keeps it, unless the store knows that a hand holds the object.
+- A robot arm in front of a bottle hides its lower part, and the bottle's box then
+  starts higher. In the simulation, the box of a 0.206 m bottle shrank to its top
+  0.053 m, which put its bottom about 0.15 m above the table. The bottle keeps its
+  relation, so the agent still knows which table edge to stay clear of. An object
+  first seen this way gets no relation until its lower part is seen.
 - Only the top surface is found. A shelf's inner levels are not, so an object
   inside a shelf gets no relation (`chips_bag_2` in the drive). The memory never
   stores `inside`.

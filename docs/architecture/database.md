@@ -1503,8 +1503,10 @@ confirmed tracks to the `object` rows ([Object Memory](object-memory.md)).
 `object_memory/persistence.py`, at save time: a movable object is on the usable
 surface whose height is nearest its bottom, when its bottom is from 6 cm below that
 surface to 10 cm above it and its center is inside the surface's outline
-(`ON_BELOW_M`, `ON_ABOVE_M`). `scene.py` only stores and reads relations
-(`set_relation`, `usable_surfaces`). It infers none.
+(`ON_BELOW_M`, `ON_ABOVE_M`). An object with no surface that near keeps the one it
+was on up to 25 cm above it (`HIDDEN_FOOT_M`), because something in front may hide
+its lower part. `scene.py` only stores and reads relations (`set_relation`,
+`usable_surfaces`). It infers none.
 
 **Add a read the agent can call?** Four places, in this order: a method on
 `ObjectRepository` in `queries.py`; a `.srv` in

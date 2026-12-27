@@ -63,6 +63,9 @@ RELATION_WEIGHT = 0.9
 # An object rests on a surface when its bottom is this close to the surface's height.
 ON_BELOW_M = 0.06
 ON_ABOVE_M = 0.10
+# An object already on a surface stays on it while its bottom is up to this far above
+# the surface: a robot arm in front hides the lower part, and the box then starts higher.
+HIDDEN_FOOT_M = 0.25
 _LIVE = "state NOT IN ('discarded', 'merged')"
 SET_OBJECT_STATE = "set_object_state"
 # What SetObjectState does: for each operation, the states it starts from and the
@@ -314,8 +317,9 @@ def _write_relations(
     """Store each movable object's ``on`` relation to the surface it rests on, if any.
 
     The surfaces are every usable one in the map, seeded or made by the memory. An
-    object keeps at most one ``on`` row: the surface nearest below its bottom. A held
-    or missing object rests on nothing, whatever its box says.
+    object keeps at most one ``on`` row: the surface nearest its bottom. With no surface
+    near its bottom, it keeps the one it was on while HIDDEN_FOOT_M allows. A held or
+    missing object rests on nothing, whatever its box says.
     """
     surfaces = []
     for anchor in conn.execute(
@@ -338,16 +342,18 @@ def _write_relations(
             continue
         x, y, _ = track.box.center
         bottom = track.box.bottom
-        best = None
-        for anchor_id, surface_id, z, outline in surfaces:
-            gap = bottom - z
-            if -ON_BELOW_M <= gap <= ON_ABOVE_M and _inside(x, y, outline):
-                if best is None or abs(gap) < best[0]:
-                    best = (abs(gap), anchor_id, surface_id)
-        if best is None:
+        gaps = {(anchor_id, surface_id): bottom - z
+                for anchor_id, surface_id, z, outline in surfaces if _inside(x, y, outline)}
+        near = [key for key, gap in gaps.items() if -ON_BELOW_M <= gap <= ON_ABOVE_M]
+        if not near:
+            stored = conn.execute(
+                "SELECT dst_id, surface_id FROM object_relation WHERE src_id = ? AND predicate = 'on'", (object_id,)
+            )
+            near = [key for key in map(tuple, stored) if 0 <= gaps.get(key, -1) <= HIDDEN_FOOT_M]
+        if not near:
             conn.execute("DELETE FROM object_relation WHERE src_id = ? AND predicate = 'on'", (object_id,))
             continue
-        _, anchor_id, surface_id = best
+        anchor_id, surface_id = min(near, key=lambda key: abs(gaps[key]))
         conn.execute(
             "DELETE FROM object_relation WHERE src_id = ? AND predicate = 'on' AND NOT (dst_id = ? AND surface_id = ?)",
             (object_id, anchor_id, surface_id),

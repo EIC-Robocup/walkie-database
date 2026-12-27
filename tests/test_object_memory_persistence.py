@@ -178,6 +178,36 @@ def test_a_table_seen_with_a_bottle_on_it_keeps_its_surface_under_the_bottle(sto
     assert saved.relations == {bottle_track.object_id: (table.object_id, surface["id"])}
 
 
+def upper_part(stamp):
+    """The top 5 cm of a 22 cm bottle on the table, as the camera sees it over an arm."""
+    return seen(blob((2.3, -0.1, 0.945), (0.07, 0.07, 0.05), seed=int(stamp)), label="bottle", stamp=stamp)
+
+
+def test_a_bottle_whose_lower_part_becomes_hidden_stays_on_the_table(store):
+    memory = ObjectMemory(CONFIG)
+    first = run(memory, store, [1.0, 2.0, 3.0], lambda t: [
+        seen(table_points(int(t)), label="table", stamp=t),
+        seen(blob((2.3, -0.1, 0.86), (0.07, 0.07, 0.22), count=400, seed=int(t)), label="bottle", stamp=t),
+    ])
+    bottle = next(t for t in memory.tracks if t.label == "bottle")
+    table_id, surface_id = first.relations[bottle.object_id]
+
+    for stamps in ([4.0, 5.0, 6.0], [7.0, 8.0, 9.0]):
+        saved = run(memory, store, stamps, lambda t: [upper_part(t)])
+        assert bottle.box.bottom > 0.75 + persistence.ON_ABOVE_M
+        assert saved.relations == {bottle.object_id: (table_id, surface_id)}
+    [row] = relations(store, src_id=bottle.object_id)
+    assert (row["dst_id"], row["surface_id"]) == (table_id, surface_id)
+
+
+def test_a_bottle_never_seen_down_to_the_table_gets_no_relation(store):
+    memory = ObjectMemory(CONFIG)
+    saved = run(memory, store, [1.0, 2.0, 3.0], lambda t: [
+        seen(table_points(int(t)), label="table", stamp=t), upper_part(t)])
+    assert {t.label for t in memory.confirmed()} == {"table", "bottle"}
+    assert saved.relations == {}
+
+
 def test_a_cup_lifted_off_the_table_loses_its_relation(store):
     memory = ObjectMemory(CONFIG)
     run(memory, store, [1.0, 2.0], lambda t: [
