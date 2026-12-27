@@ -293,7 +293,10 @@ class MergeConfig:
     hand_absorb_radius_m: float = 0.22
     # Seconds. A held track that has had no state change and no detection near its
     # gripper for this long turns missing (cause held_timeout). 0 never times out.
-    held_timeout_s: float = 600.0
+    # The head camera rarely sees the hand during a carry, so it must outlast a task:
+    # a hold that ends early makes the agent refuse to place what it still holds. It
+    # only clears a hold that no one ended, such as one left from the day before.
+    held_timeout_s: float = 3600.0
     surface_bin: float = 0.02  # metres, the height bins that find an anchor's top surface
     surface_min_share: float = 0.3  # of the fullest bin's points, for a bin to be a surface
     anchor_labels: tuple[str, ...] = DEFAULT_ANCHOR_LABELS

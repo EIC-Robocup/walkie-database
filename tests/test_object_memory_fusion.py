@@ -2275,6 +2275,17 @@ def test_a_held_timeout_of_0_never_times_out():
     assert cup.state == HELD and cup.state_changes == []
 
 
+def test_by_default_a_hold_outlasts_a_task_but_not_a_day():
+    """A robot that carries an object rarely sees its own hand: one run held a bottle for 25 minutes."""
+    cup = bottle_track(3)
+    memory = ObjectMemory(tracks=[cup])
+    memory.apply_state(3, HELD, 10.0, gripper_frame=HAND)
+    memory.maintain(now=10.0 + 30 * 60)
+    assert cup.state == HELD and cup.state_changes == []
+    memory.maintain(now=10.0 + 12 * 3600)
+    assert cup.state == MISSING
+
+
 # The object in the hand -------------------------------------------------------------
 
 OTHER_HAND = "openarm_left_hand_tcp"

@@ -514,8 +514,10 @@ the event just written starts from the row's state.
   labels. So the cup in the hand never grows a second track, stretches its box, or
   takes the name the detector gives it half hidden by the fingers. Its box is not
   valid and it rests on nothing. It reloads after a restart, and turns `missing`
-  after `held_timeout_s` (600 s) with no new state and no detection in the hand
-  (cause `held_timeout`).
+  after `held_timeout_s` (3600 s) with no new state and no detection in the hand
+  (cause `held_timeout`). The head camera rarely sees the hand during a carry, so the
+  limit outlasts a task. It clears a hold that no one ended, such as one left from the
+  day before.
 - An object that `set_object_state` makes `missing`, or that times out in the hand,
   has no box or points in memory and a `p_exist` of 0.1, unlike one that turned
   missing from view (see below). A cup seen at its old place again is a new object.
